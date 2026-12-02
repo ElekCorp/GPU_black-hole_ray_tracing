@@ -10,6 +10,25 @@
 
 
 template <class FP>
+inline void RK38(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* const __restrict__ v, FP& de);
+template <class FP>
+inline void RK6(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* const __restrict__ v, FP& de);
+
+// The integrator used by step() is a template argument: a type whose static call() does one
+// step x,v -> x,v.  RK_INTEGRATOR(f) wraps any function with the RK6 signature (e.g. the RK_*
+// functions in rk_generated.h) as f_integrator.  It is a type, not a function pointer, so the
+// kernel calls f by name and nvc++ generates its device code as usual.
+#define RK_INTEGRATOR(f)                                                                              \
+    struct f##_integrator                                                                             \
+    {                                                                                                 \
+        template <class FP>                                                                           \
+        static inline void call(kerr_black_hole<FP> const& hole, FP* const __restrict__ x,            \
+                                FP* const __restrict__ v, FP& de) { f(hole, x, v, de); }              \
+    };
+RK_INTEGRATOR(RK6)
+RK_INTEGRATOR(RK38)
+
+template <class FP, class RK = RK6_integrator>
 inline void step(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* const __restrict__ v, FP& de);
 template <class FP>
 inline void step_size(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, FP const* const __restrict__ v, FP& de);
@@ -29,9 +48,9 @@ inline void RK6(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* c
 template <class FP>
 inline void christoffel(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, FP const* const __restrict__ v, FP* const __restrict__ ch);
 
-template <class FP>
+template <class FP, class RK = RK6_integrator>
 inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const MAGAS, FP const* const x, FP const* const Omega, FP const a, FP const Q, FP const rs, FP const errormax, FP const de0, FP const kepernyo_high, FP const kepernyo_tav, FP const sugar_ki, FP const gyuru_sugar_kicsi, FP const gyuru_sugar_nagy, uint64_t const SZELESregi, uint64_t const MAGASregi, uint64_t const ikezd, uint64_t const jkezd, uint64_t const iveg);
-template <class FP>
+template <class FP, class RK = RK6_integrator>
 inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAGAS, FP const* const x, FP const* const Omega, FP const a, FP const Q, FP const rs, FP const errormax, FP const de0, FP const kepernyo_high, FP const kepernyo_tav, FP const sugar_ki, FP const gyuru_sugar_kicsi, FP const gyuru_sugar_nagy, uint64_t const SZELESregi, uint64_t const MAGASregi, uint64_t const ikezd, uint64_t const jkezd, uint64_t const iveg);
 
 
@@ -60,11 +79,10 @@ template <class FP>
 inline FP pown_rec(FP const x, int const n);
 
 
-template <class FP>
+template <class FP, class RK>
 inline void step(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* const __restrict__ v, FP& de)//adaptiv step size
 {
-    //RK38(hole, x, v, de);//RK38 vagy 6
-    RK6(hole, x, v, de);
+    RK::call(hole, x, v, de);//default RK6, see RK_INTEGRATOR
     step_size(hole, x, v, de);
 }
 
@@ -321,11 +339,11 @@ inline void RK6(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* c
 
     for (int i = 0; i < D; ++i)
     {
-        x1[i] = x[i] + (kx1[i] * (9017.0 / 3168.0) - kx2[i] * (355.0 / 33.0) + kx3[i] * (46732.0 / 5147.0) + kx4[i] * (49.0 / 176.0) - kx5[i] * (5103.0 / 18656.0)) * de;
+        x1[i] = x[i] + (kx1[i] * (9017.0 / 3168.0) - kx2[i] * (355.0 / 33.0) + kx3[i] * (46732.0 / 5247.0) + kx4[i] * (49.0 / 176.0) - kx5[i] * (5103.0 / 18656.0)) * de;
     }
     for (int i = 0; i < D; ++i)
     {
-        v1[i] = v[i] + (kv1[i] * (9017.0 / 3168.0) - kv2[i] * (355.0 / 33.0) + kv3[i] * (46732.0 / 5147.0) + kv4[i] * (49.0 / 176.0) - kv5[i] * (5103.0 / 18656.0)) * de;
+        v1[i] = v[i] + (kv1[i] * (9017.0 / 3168.0) - kv2[i] * (355.0 / 33.0) + kv3[i] * (46732.0 / 5247.0) + kv4[i] * (49.0 / 176.0) - kv5[i] * (5103.0 / 18656.0)) * de;
     }
 
     christoffel(hole, x1, v1, ch);
@@ -588,7 +606,7 @@ inline FP ijk_to_vec_zoom(uint64_t i, uint64_t j, uint64_t k, kerr_black_hole<FP
     return x[k];
 }
 
-template <class FP>
+template <class FP, class RK>
 inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const MAGAS, FP const* const xd, FP const* const Omega, FP const a, FP const Q, FP const rs, FP const errormax, FP const de0, FP const kepernyo_high, FP const kepernyo_tav, FP const sugar_ki_in, FP const gyuru_sugar_kicsi, FP const gyuru_sugar_nagy, uint64_t const SZELESregi, uint64_t const MAGASregi, uint64_t const ikezd, uint64_t const jkezd, uint64_t const iveg)//kernel
 {
     kerr_black_hole<FP> hole(SZELES, MAGAS, xd, Omega, a, Q, rs, errormax, de0, kepernyo_high, kepernyo_tav, sugar_ki_in, gyuru_sugar_kicsi, gyuru_sugar_nagy);
@@ -618,7 +636,7 @@ inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const M
             {
                 x_le[k] = x[k];
             }
-            step(hole, x, v, de);
+            step<FP, RK>(hole, x, v, de);
 
             bool fut = true;
             FP sugar_be = 0;
@@ -700,7 +718,7 @@ inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const M
                 {
                     x_le[k] = x[k];
                 }
-                step(hole, x, v, de);
+                step<FP, RK>(hole, x, v, de);
 
 
 
@@ -715,7 +733,7 @@ inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const M
 }
 }
 
-template <class FP>
+template <class FP, class RK>
 inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAGAS, FP const* const xd, FP const* const Omega, FP const a, FP const Q, FP const rs, FP const errormax, FP const de0, FP const kepernyo_high, FP const kepernyo_tav, FP const sugar_ki_in, FP const gyuru_sugar_kicsi, FP const gyuru_sugar_nagy, uint64_t const SZELESregi, uint64_t const MAGASregi, uint64_t const ikezd, uint64_t const jkezd, uint64_t const iveg)//kernel
 {
     kerr_black_hole<FP> hole(SZELES, MAGAS, xd, Omega, a, Q, rs, errormax, de0, kepernyo_high, kepernyo_tav, sugar_ki_in, gyuru_sugar_kicsi, gyuru_sugar_nagy);
@@ -746,7 +764,7 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
             {
                 x_le[k] = x[k];
             }
-            step(hole, x, v, de);
+            step<FP, RK>(hole, x, v, de);
 
             bool fut = true;
             FP sugar_be = 0;
@@ -829,7 +847,7 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
                 {
                     x_le[k] = x[k];
                 }
-                step(hole, x, v, de);
+                step<FP, RK>(hole, x, v, de);
 
 
 
@@ -842,7 +860,7 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
 
         }
     }
-}    
+}
 }
 
 
@@ -963,15 +981,15 @@ inline FP pown(FP const x, int const n)
     return pown_gen(x,n);
 }
 template <class FP>
-inline FP pown_gen(FP const x, int const n) 
-{ 
+inline FP pown_gen(FP const x, int const n)
+{
     if (n == 0) return FP(1); // Handle negative exponent safely (including INT_MIN)
     bool neg = (n < 0);
     long long nl = (long long)n;
     unsigned long long exp = neg ? (unsigned long long)(-nl) : (unsigned long long)nl;
     FP result = FP(1);
     FP base = x;
-    while (exp) 
+    while (exp)
     {
          if (exp & 1ull) result = result * base;
 	 base = base * base;

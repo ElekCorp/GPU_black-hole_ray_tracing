@@ -36,9 +36,15 @@ $(TARGET): $(OBJECTS)
 # Auto-generated dependency files
 -include $(OBJECTS:.o=.d)
 
+# Renders main's default frame with every integrator and times each one
+# (tests/bench_integrators.cpp). Run: make bench_integrators && ./bench_integrators
+# It instantiates ~110 kernels, so it only builds for the local GPU (ccnative), not ccall.
+bench_integrators: tests/bench_integrators.cpp cli_parser.o $(HEADERS)
+	$(CXX) $(subst -gpu=ccall,-gpu=ccnative,$(CFLAGS)) -I. -o $@ tests/bench_integrators.cpp cli_parser.o -lm
+
 # Cleanup
 clean:
-	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET)
+	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET) bench_integrators
 
 # Example NVIDIA flags:
 # -gpu=cc61,fastmath -Mipa=fast -Minfo=all
