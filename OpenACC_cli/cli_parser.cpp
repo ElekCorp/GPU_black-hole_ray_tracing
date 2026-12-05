@@ -51,6 +51,11 @@ void parse_args(int argc, char* argv[], Params& p)
         if (arg == "--float")  p.prec = Precession::Float;
     }
 
+    if (!(p.errormax > 0))
+    {
+        p.errormax = p.prec == Precession::Double ? ERRORMAX_DEFAULT_F64 : ERRORMAX_DEFAULT_F32;
+    }
+
     if(p.iveg == 0)
     {
         p.iveg=p.kepernyoSZELES;

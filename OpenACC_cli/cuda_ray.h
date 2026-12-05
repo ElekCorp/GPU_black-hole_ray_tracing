@@ -5,6 +5,7 @@
 #include <math.h>
 
 #include "black_hole.h"
+#include "rk_generated.h"
 
 //#include "debugmalloc.h"
 
@@ -27,8 +28,25 @@ inline void RK6(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* c
     };
 RK_INTEGRATOR(RK6)
 RK_INTEGRATOR(RK38)
+#define X(f) RK_INTEGRATOR(f)
+RK_GENERATED_METHODS(X)   // RK_BS3_integrator, RK_CK5_integrator, ... (rk_generated.h)
+#undef X
 
-template <class FP, class RK = RK6_integrator>
+// The integrator each precision uses unless a caller names one.  Chosen 2026-12-05 with
+// tests/bench_zoom.cpp (the fp64_showdown zoom, 1x..1e6x onto the shadow edge, against fp64
+// RK_PD8 at errormax 1e-8), together with the errormax defaults in cli_parser.h:
+//  - float:  RK_BS3 at errormax 3e-4.  Float is only usable to ~1e2-1e3x zoom whatever the method,
+//            and smaller errormax is *less* accurate there (rounding piles up with the steps);
+//            BS3 is the cheapest method that reaches the float accuracy floor.
+//  - double: RK_CK5 at errormax 1e-5.  >= 99% pixel agreement at 1e6x, which is the reference's
+//            own noise level there; ~15% faster than the old default RK6 at the same errormax.
+template <class FP> struct default_integrator;
+template <> struct default_integrator<float> { using type = RK_BS3_integrator; };
+template <> struct default_integrator<double> { using type = RK_CK5_integrator; };
+template <class FP>
+using default_integrator_t = typename default_integrator<FP>::type;
+
+template <class FP, class RK = default_integrator_t<FP>>
 inline void step(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* const __restrict__ v, FP& de);
 template <class FP>
 inline void step_size(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, FP const* const __restrict__ v, FP& de);
@@ -48,9 +66,9 @@ inline void RK6(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* c
 template <class FP>
 inline void christoffel(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, FP const* const __restrict__ v, FP* const __restrict__ ch);
 
-template <class FP, class RK = RK6_integrator>
+template <class FP, class RK = default_integrator_t<FP>>
 inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const MAGAS, FP const* const x, FP const* const Omega, FP const a, FP const Q, FP const rs, FP const errormax, FP const de0, FP const kepernyo_high, FP const kepernyo_tav, FP const sugar_ki, FP const gyuru_sugar_kicsi, FP const gyuru_sugar_nagy, uint64_t const SZELESregi, uint64_t const MAGASregi, uint64_t const ikezd, uint64_t const jkezd, uint64_t const iveg);
-template <class FP, class RK = RK6_integrator>
+template <class FP, class RK = default_integrator_t<FP>>
 inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAGAS, FP const* const x, FP const* const Omega, FP const a, FP const Q, FP const rs, FP const errormax, FP const de0, FP const kepernyo_high, FP const kepernyo_tav, FP const sugar_ki, FP const gyuru_sugar_kicsi, FP const gyuru_sugar_nagy, uint64_t const SZELESregi, uint64_t const MAGASregi, uint64_t const ikezd, uint64_t const jkezd, uint64_t const iveg);
 
 
@@ -67,9 +85,28 @@ template <class FP>
 inline bool disk1(FP const sugar_kicsi, FP const sugar_nagy, FP const* const __restrict__ x1, FP const* const __restrict__ x2);
 template <class FP>
 inline bool disk2(FP const sugar_kicsi, FP const sugar_nagy, FP const* const __restrict__ x1, FP const* const __restrict__ x2);
+template <class FP>
+inline int disk_metszes(FP const sugar_kicsi, FP const sugar_nagy, FP const* const __restrict__ x0, FP const* const __restrict__ v0, FP const* const __restrict__ x1, FP const* const __restrict__ v1, FP const h, FP& r_hit);
 
 template <class FP>
 inline int ijk_to_n(uint64_t const i, uint64_t const j, uint64_t const k, kerr_black_hole<FP> const& hole);
+
+// Most integration steps a ray may take before it is given up as an error pixel (-1).
+//
+// step_size() takes de = min(de0, sqrt(errormax / sum|christoffel|)), so a ray of affine length L
+// needs about  integral max(1/de0, sqrt(sum|ch| / errormax)) dlambda  <=  L/de0 + C/sqrt(errormax)
+// steps.  Measured on 2026-12-05 with tests/bench_zoom.cpp --max-steps (zoom 1x..1e6x onto the
+// shadow edge, a = 0 and a = 0.024 near-extremal, de0 = 0.01 and 1e-4, errormax 3e-3..1e-6, fp32 and
+// fp64), the longest ray needed at most 3.3*sugar_ki/de0 + 57/sqrt(errormax) steps; this allows 4x
+// that.  The old limit, 1/errormax, cut real rays off at large errormax (errormax 1e-3: 1000 steps
+// allowed, 1460 needed with de0 = 0.01, 32000 with de0 = 1e-4) and let a stuck ray run ~100x
+// longer than any real one at small errormax.
+template <class FP>
+inline int64_t step_budget(FP const errormax, FP const de0, FP const sugar_ki)
+{
+    double const n = 4.0 * (3.3 * double(sugar_ki) / double(de0) + 57.0 / sqrt(double(errormax)));
+    return n < 1e12 ? int64_t(n) : int64_t(1e12);   // also catches errormax or de0 <= 0 (inf / nan)
+}
 
 template <class FP>
 inline FP pown(FP const x, int const n);
@@ -82,7 +119,7 @@ inline FP pown_rec(FP const x, int const n);
 template <class FP, class RK>
 inline void step(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* const __restrict__ v, FP& de)//adaptiv step size
 {
-    RK::call(hole, x, v, de);//default RK6, see RK_INTEGRATOR
+    RK::call(hole, x, v, de);//default: default_integrator_t<FP>, see RK_INTEGRATOR
     step_size(hole, x, v, de);
 }
 
@@ -622,6 +659,8 @@ inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const M
             FP x[D] = { hole.t_0,hole.r_0,hole.theta_0,hole.phi_0 };;
             FP v[D];
             FP x_le[D]; //lemaradó hely koordináták
+            FP v_le[D]; //lemaradó sebesség (a disk metszéspont interpolálásához)
+            FP de_le = de0; //az utolsó lépés tényleges lépésköze
             FP de = de0;
 
             for (int k = 0; k < D; ++k)
@@ -635,7 +674,9 @@ inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const M
             for (int k = 0; k < D; ++k)
             {
                 x_le[k] = x[k];
+                v_le[k] = v[k];
             }
+            de_le = de;
             step<FP, RK>(hole, x, v, de);
 
             bool fut = true;
@@ -664,11 +705,24 @@ inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const M
 
             //itt következik az ütközés detektálás
 
-            int idokorlat = 0;
+            int64_t idokorlat = 0;
+            int64_t const idokorlat_max = step_budget(errormax, de0, hole.sugar_ki);
 
             while (fut)
             {
-                if (gomb_be(sugar_be, x))
+                FP r_hit;
+                int const oldal = disk_metszes(sugar_kicsi, sugar_nagy, x_le, v_le, x, v, de_le, r_hit);
+                if (oldal == 1)
+                {
+                    szin[i * MAGAS + j] = 0;
+                    fut = false;
+                }
+                else if (oldal == 2)
+                {
+                    szin[i * MAGAS + j] = 3;
+                    fut = false;
+                }
+                else if (gomb_be(sugar_be, x))
                 {
                     szin[i * MAGAS + j] = 1;//-1;
                     fut = false;
@@ -676,16 +730,6 @@ inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const M
                 else if (gomb_ki(sugar_ki, x))
                 {
                     szin[i * MAGAS + j] = 1;
-                    fut = false;
-                }
-                else if (disk1(sugar_kicsi, sugar_nagy, x, x_le))
-                {
-                    szin[i * MAGAS + j] = 0;
-                    fut = false;
-                }
-                else if (disk2(sugar_kicsi, sugar_nagy, x, x_le))
-                {
-                    szin[i * MAGAS + j] = 3;
                     fut = false;
                 }
                 else if (isnan(x[0]) || isnan(x[1]) || isnan(x[2]) || isnan(x[3]))
@@ -706,7 +750,7 @@ inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const M
                 }
 
                 ++idokorlat;
-                if (idokorlat >= int(1.0 / errormax))//if (idokorlat >= int(1.0 / errormax))
+                if (fut && idokorlat >= idokorlat_max)// out of steps (only if nothing was hit on this step)
                 {
                     //printf("%d\t%d\t%f\tmegunta\n", i, j, de);
                     szin[i * MAGAS + j] = -1;
@@ -717,7 +761,9 @@ inline void ray_step(int8_t* const szin, uint64_t const SZELES, uint64_t const M
                 for (int k = 0; k < D; ++k)
                 {
                     x_le[k] = x[k];
+                    v_le[k] = v[k];
                 }
+                de_le = de;
                 step<FP, RK>(hole, x, v, de);
 
 
@@ -750,6 +796,8 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
             FP x[D] = { hole.t_0,hole.r_0,hole.theta_0,hole.phi_0 };;
             FP v[D];
             FP x_le[D]; //lemaradó hely koordináták
+            FP v_le[D]; //lemaradó sebesség (a disk metszéspont interpolálásához)
+            FP de_le = de0; //az utolsó lépés tényleges lépésköze
             FP de = de0;
 
             for (int k = 0; k < D; ++k)
@@ -763,7 +811,9 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
             for (int k = 0; k < D; ++k)
             {
                 x_le[k] = x[k];
+                v_le[k] = v[k];
             }
+            de_le = de;
             step<FP, RK>(hole, x, v, de);
 
             bool fut = true;
@@ -792,12 +842,19 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
 
             //itt következik az ütközés detektálás
 
-            int idokorlat = 0;
+            int64_t idokorlat = 0;
+            int64_t const idokorlat_max = step_budget(errormax, de0, hole.sugar_ki);
 
             while (fut)
             {
                 //0 fekete, -1 hiba kezeléses piros, egyébként meg egy FP ami reprezental egy szint
-                if (gomb_be(sugar_be, x))
+                FP r_hit;
+                if (disk_metszes(sugar_kicsi, sugar_nagy, x_le, v_le, x, v, de_le, r_hit) != 0)
+                {
+                    szin[i * MAGAS + j] = r_hit;//interpolált sugár a disk síkjában
+                    fut = false;
+                }
+                else if (gomb_be(sugar_be, x))
                 {
                     szin[i * MAGAS + j] = 0;//;
                     fut = false;
@@ -805,16 +862,6 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
                 else if (gomb_ki(sugar_ki, x))
                 {
                     szin[i * MAGAS + j] = 0;
-                    fut = false;
-                }
-                else if (disk1(sugar_kicsi, sugar_nagy, x, x_le))
-                {
-                    szin[i * MAGAS + j] = x[1];
-                    fut = false;
-                }
-                else if (disk2(sugar_kicsi, sugar_nagy, x, x_le))
-                {
-                    szin[i * MAGAS + j] = x[1];
                     fut = false;
                 }
                 else if (isnan(x[0]) || isnan(x[1]) || isnan(x[2]) || isnan(x[3]))
@@ -835,7 +882,7 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
                 }
 
                 ++idokorlat;
-                if (idokorlat >= int(1.0 / errormax))//if (idokorlat >= int(1.0 / errormax))
+                if (fut && idokorlat >= idokorlat_max)// out of steps (only if nothing was hit on this step)
                 {
                     //printf("%d\t%d\t%f\tmegunta\n", i, j, de);
                     szin[i * MAGAS + j] = -1;
@@ -846,7 +893,9 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
                 for (int k = 0; k < D; ++k)
                 {
                     x_le[k] = x[k];
+                    v_le[k] = v[k];
                 }
+                de_le = de;
                 step<FP, RK>(hole, x, v, de);
 
 
@@ -955,6 +1004,80 @@ inline bool disk2(FP const sugar_kicsi, FP const sugar_nagy, FP const* const __r
     {
         return false;
     }
+}
+
+// Disk hit with sub-step accuracy.
+// (x0,v0) is the state at the start of the last step, (x1,v1) at its end, h the step length
+// actually taken (v = dx/dlambda).  Along the step every coordinate is approximated by the cubic
+// Hermite polynomial through x0, x1 with slopes h*v0, h*v1 (4th order, matches the RK end
+// points and derivatives).  The equatorial crossing theta(s) = pi/2, s in [0,1], is found with a
+// bracketed Newton iteration, and r is evaluated there, instead of using the end-point r.
+// Returns 0: no hit, 1: crossed from theta<pi/2 to theta>pi/2 (old disk1),
+// 2: crossed from theta>pi/2 to theta<pi/2 (old disk2).  r_hit gets the interpolated radius.
+template <class FP>
+inline int disk_metszes(FP const sugar_kicsi, FP const sugar_nagy, FP const* const __restrict__ x0, FP const* const __restrict__ v0, FP const* const __restrict__ x1, FP const* const __restrict__ v1, FP const h, FP& r_hit)
+{
+    FP const fel_pi = FP(1.5707963267948966192313216916398);
+    FP const f0 = x0[2] - fel_pi;
+    FP const f1 = x1[2] - fel_pi;
+
+    int oldal;
+    if (f0 < 0 && f1 > 0)
+    {
+        oldal = 1;
+    }
+    else if (f0 > 0 && f1 < 0)
+    {
+        oldal = 2;
+    }
+    else
+    {
+        return 0;
+    }
+
+    FP const m0 = h * v0[2];
+    FP const m1 = h * v1[2];
+
+    // kezdő becslés: lineáris interpoláció
+    FP s = f0 / (f0 - f1);
+    FP lo = 0, hi = 1; // f(lo) előjele = f0 előjele
+    for (int it = 0; it < 6; ++it)
+    {
+        FP const s2 = s * s;
+        FP const s3 = s2 * s;
+        FP const f = (2 * s3 - 3 * s2 + 1) * f0 + (s3 - 2 * s2 + s) * m0 + (3 * s2 - 2 * s3) * f1 + (s3 - s2) * m1;
+        FP const df = (6 * s2 - 6 * s) * (f0 - f1) + (3 * s2 - 4 * s + 1) * m0 + (3 * s2 - 2 * s) * m1;
+
+        if (f == 0)
+        {
+            break;
+        }
+        if ((f < 0) == (f0 < 0))
+        {
+            lo = s;
+        }
+        else
+        {
+            hi = s;
+        }
+
+        FP s_uj = s - f / df;
+        if (!(s_uj > lo && s_uj < hi)) // Newton kilépne a zárójelből (vagy df=0/nan): felezés
+        {
+            s_uj = (lo + hi) / 2;
+        }
+        s = s_uj;
+    }
+
+    FP const s2 = s * s;
+    FP const s3 = s2 * s;
+    r_hit = (2 * s3 - 3 * s2 + 1) * x0[1] + (s3 - 2 * s2 + s) * (h * v0[1]) + (3 * s2 - 2 * s3) * x1[1] + (s3 - s2) * (h * v1[1]);
+
+    if ((r_hit > sugar_kicsi) && (r_hit < sugar_nagy))
+    {
+        return oldal;
+    }
+    return 0;
 }
 
 template <class FP>

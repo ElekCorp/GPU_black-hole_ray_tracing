@@ -6,6 +6,11 @@
 #include <string>
 #include <unordered_map>
 
+// Default --errormax per precision (with the default integrators in cuda_ray.h, see the
+// default_integrator comment there for how they were chosen).
+constexpr double ERRORMAX_DEFAULT_F32 = 3e-4;
+constexpr double ERRORMAX_DEFAULT_F64 = 1e-5;
+
 enum class Precession
 {
     Float,
@@ -23,7 +28,7 @@ struct Params {
     uint64_t jkezd = 0;
     uint64_t iveg = 0;
 
-    double errormax = 0.0001f;
+    double errormax = 0;   // 0: the precision's default, ERRORMAX_DEFAULT_F32 / _F64 (set by parse_args)
     double de0 = 0.01f;
     double rs = 0.05f;
     double delta_a = 0.0001f;

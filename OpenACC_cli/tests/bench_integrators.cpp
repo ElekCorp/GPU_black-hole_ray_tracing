@@ -1,10 +1,11 @@
 // Renders the same frame as `./main` with no arguments (same Params defaults, same
 // ray_step_T kernel), once per integrator, and times each one.
 //
-// Integrators: the hand-written RK6 (main's default) and RK38 from cuda_ray.h, plus every
+// Integrators: the hand-written RK6 and RK38 from cuda_ray.h, plus every
 // function in rk_generated.h (regenerate with `python tools/gen_integrator.py --all
 // -o OpenACC_cli/rk_generated.h`).  The integrator is a template argument of ray_step_T, so
-// each one gets its own GPU kernel with the call inlined, as in main.
+// each one gets its own GPU kernel with the call inlined, as in main.  The kernels live in
+// bench_kernels.cpp, which the Makefile compiles as several objects in parallel (see bench_common.h).
 //
 // Accuracy is reported against RK_PD8 (8th order) at the same settings, so it measures
 // integrator error only.  Hit detection error is not measured, since it does not depend on the method.
@@ -24,39 +25,26 @@
 #include <string>
 #include <vector>
 
-#include "black_hole.h"
-#include "cuda_ray.h"
-#include "rk_generated.h"
+#include "bench_common.h"
 #include "cli_parser.h"
 #include "szinsaver.h"
 
-template <class FP>
-using kernel_fn = void (*)(FP* const, uint64_t const, uint64_t const, FP const* const, FP const* const, FP const, FP const,
-                           FP const, FP const, FP const, FP const, FP const, FP const, FP const, FP const,
-                           uint64_t const, uint64_t const, uint64_t const, uint64_t const, uint64_t const);
-
-#define X(f) RK_INTEGRATOR(f)
-RK_GENERATED_METHODS(X)
-#undef X
-
-template <class FP>
-struct Method
-{
-    char const* name;
-    kernel_fn<FP> kernel;
-};
-
+// All methods registered by the bench_kernels_<k>.o objects, in BENCH_METHODS order.
 template <class FP>
 std::vector<Method<FP>> all_methods()
 {
-    std::vector<Method<FP>> m = {
-        {"RK6 (main default)", &ray_step_T<FP, RK6_integrator>},
-        {"RK38", &ray_step_T<FP, RK38_integrator>},
-    };
-#define X(f) m.push_back({#f, &ray_step_T<FP, f##_integrator>});
-    RK_GENERATED_METHODS(X)
-#undef X
+    std::vector<Method<FP>> m = bench_registry<FP>();
+    std::sort(m.begin(), m.end(), [](Method<FP> const& a, Method<FP> const& b) { return a.index < b.index; });
     return m;
+}
+
+template <class FP>
+kernel_fn<FP> find_method(char const* name)
+{
+    for (auto const& m : bench_registry<FP>())
+        if (!std::strcmp(m.name, name)) return m.kernel;
+    std::fprintf(stderr, "method %s is not linked in\n", name);
+    std::exit(1);
 }
 
 // Same inputs main.cpp builds before calling makeframe_T.
@@ -123,8 +111,9 @@ static int run(Params const& p, int reps, char const* only, char const* save)
                 p.errormax, p.de0, p.a, p.Q, reps);
 
     // Reference (also absorbs the one-time GPU context start-up).
-    f.render(&ray_step_T<FP, RK_PD8_integrator>, ref.data());
-    f.render(&ray_step_T<FP, RK_PD8_integrator>, ref.data());
+    kernel_fn<FP> const reference = find_method<FP>("RK_PD8");
+    f.render(reference, ref.data());
+    f.render(reference, ref.data());
 
     std::vector<Result> res;
     for (auto const& m : all_methods<FP>())
@@ -141,7 +130,8 @@ static int run(Params const& p, int reps, char const* only, char const* save)
             t.push_back(std::chrono::duration<double>(e - b).count());
         }
         std::sort(t.begin(), t.end());
-        Result r{m.name, t[t.size() / 2], t[0], 0, 0, 0};
+        bool const is_default = !std::strcmp(m.name, default_name<FP>());
+        Result r{is_default ? std::string(m.name) + " (default)" : std::string(m.name), t[t.size() / 2], t[0], 0, 0, 0};
         compare(img, ref, r);
         res.push_back(r);
         if (save)
@@ -154,11 +144,11 @@ static int run(Params const& p, int reps, char const* only, char const* save)
 
     double t_default = 0;
     for (auto const& r : res)
-        if (r.name.rfind("RK6", 0) == 0) t_default = r.t_med;
+        if (r.name.find(" (default)") != std::string::npos) t_default = r.t_med;
     std::sort(res.begin(), res.end(), [](Result const& a, Result const& b) { return a.t_med < b.t_med; });
 
     std::printf("\n%-4s %-20s %10s %10s %9s | %12s %12s %9s\n", "rank", "method", "median s", "min s",
-                t_default > 0 ? "vs RK6" : "", "mismatch %", "disk |dr|/r", "error %");
+                t_default > 0 ? "vs default" : "", "mismatch %", "disk |dr|/r", "error %");
     std::printf("%-4s %-20s %10s %10s %9s | %36s\n", "", "", "", "", "", "(vs RK_PD8 at the same settings)");
     int rank = 0;
     for (auto const& r : res)
