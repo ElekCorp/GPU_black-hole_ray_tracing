@@ -359,27 +359,33 @@ inline void initial_velocity(uint64_t const i, uint64_t const j, kerr_black_hole
         u[1] = 0.0;
         u[2] = 0.0;
     }
-    // NOTE: the (2,1) and (2,3) entries do not match the Rodrigues formula (the sin term sits inside
-    // the (1-cos) bracket).  Harmless for the Omega main uses, (0, pi, 0), where u[0] = u[2] = 0.
-    FP const x1 = (cos(phi) + u[0] * u[0] * (1 - cos(phi))) * x[1] + (u[0] * u[1] * (1 - cos(phi)) - u[2] * sin(phi)) * x[2] + (u[0] * u[2] * (1 - cos(phi)) + u[1] * sin(phi)) * x[3];
-    FP const x2 = (u[0] * u[1] * (1 - cos(phi) + u[2] * sin(phi))) * x[1] + (cos(phi) + u[1] * u[1] * (1 - cos(phi))) * x[2] + (u[1] * u[2] * (1 - cos(phi) + u[0] * sin(phi))) * x[3];
-    FP const x3 = (u[0] * u[2] * (1 - cos(phi)) - u[1] * sin(phi)) * x[1] + (u[1] * u[2] * (1 - cos(phi)) + u[0] * sin(phi)) * x[2] + (cos(phi) + u[2] * u[2] * (1 - cos(phi))) * x[3];
+    // Rodrigues' formula R = cos(phi) I + sin(phi) [u]x + (1 - cos(phi)) u u^T
+    FP const c = cos(phi);
+    FP const s = sin(phi);
+    FP const C = 1 - c;
+    FP const x1 = (c + u[0] * u[0] * C) * x[1] + (u[0] * u[1] * C - u[2] * s) * x[2] + (u[0] * u[2] * C + u[1] * s) * x[3];
+    FP const x2 = (u[0] * u[1] * C + u[2] * s) * x[1] + (c + u[1] * u[1] * C) * x[2] + (u[1] * u[2] * C - u[0] * s) * x[3];
+    FP const x3 = (u[0] * u[2] * C - u[1] * s) * x[1] + (u[1] * u[2] * C + u[0] * s) * x[2] + (c + u[2] * u[2] * C) * x[3];
     x[1] = x1;
     x[2] = x2;
     x[3] = x3;
 
-    // flat (t, x, y, z) -> Kerr (t, r, theta, phi) components at the camera position
+    // flat (t, x, y, z) -> Kerr-Newman (t, r, theta, phi) components at the camera position, with
+    // the Carter tetrad (orthonormal, so the unit flat direction with x[0] = 1 gives a null ray):
+    //   e_t = ((r^2+a^2) d_t + a d_phi) / (rho sqrt(Delta))    e_r = sqrt(Delta)/rho d_r
+    //   e_phi = (a sin^2(theta) d_t + d_phi) / (rho sin(theta)) e_theta = d_theta / rho
     FP const r_0 = hole.r_0;
     FP const theta_0 = hole.theta_0;
     FP const a = hole.a;
-    FP const delta = r_0 * r_0 - 4 * hole.rs * r_0 + a * a + hole.Q * hole.Q;   // NOTE: Kerr-Newman Delta has rs*r, not 4*rs*r
-    FP const rho = sqrt(r_0 * r_0 + a * a * cos(theta_0) * cos(theta_0));
-    FP const rho2 = a * a * cos(theta_0) * cos(theta_0) + r_0 * r_0;
+    FP const sin0 = sin(theta_0);
+    FP const cos0 = cos(theta_0);
+    FP const sqrt_delta = sqrt(r_0 * r_0 - hole.rs * r_0 + a * a + hole.Q * hole.Q);
+    FP const rho = sqrt(r_0 * r_0 + a * a * cos0 * cos0);
 
-    v[0] = x[0] * (a * a + r_0 * r_0) * rho / (rho2 * sqrt(delta)) + x[3] * a * rho / (sqrt(delta) * rho2);
-    v[1] = sqrt(delta) / rho * x[1];
+    v[0] = (x[0] * (r_0 * r_0 + a * a) / sqrt_delta + x[3] * a * sin0) / rho;
+    v[1] = x[1] * sqrt_delta / rho;
     v[2] = x[2] / rho;
-    v[3] = x[0] * a * rho * sin(theta_0) / rho2 + x[3] * rho / (sin(theta_0) * (r_0 * r_0 + a * a * cos(theta_0) * cos(theta_0)));
+    v[3] = (x[0] * a / sqrt_delta + x[3] / sin0) / rho;
 }
 
 // ---------------------------------------------------------------------------------------------
