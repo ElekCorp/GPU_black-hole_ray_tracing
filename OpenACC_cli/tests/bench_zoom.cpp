@@ -28,8 +28,10 @@
 //   --width W (height W/2)   --cx C   --edge-index K   --ref M   --ref-errormax E
 //   --reps N   --csv FILE   --ref-cache DIR (reuse reference frames between runs)
 //   --max-steps N (step limit for the tested traces instead of step_budget(); to measure step needs)
-//   --dump DIR (write every tested frame to DIR/<prec>_<method>_<errormax>_<frame>.bin: per pixel
-//              (column-major) four doubles outcome, a, b, steps)
+//   --dump DIR (write every tested frame to DIR/f<prec>_<method>_<errormax>_<frame>.bin, the
+//              reference frames to DIR/ref_<frame>.bin, both per pixel (column-major) four doubles
+//              outcome, a, b, steps, and the frames' zoom factors to DIR/zoom.txt, one per line;
+//              tests/zoom_gif.py turns a dump into an animated GIF)
 
 #include <algorithm>
 #include <chrono>
@@ -37,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -308,6 +311,22 @@ int main(int argc, char* argv[])
         std::fprintf(stderr, "  reference frame %zu/%zu, zoom %.3g: %.2f s\n", f + 1, wins.size(), wins[f].zoom, t);
         if (!file.empty())
             if (FILE* fh = std::fopen(file.c_str(), "wb"))
+            {
+                std::fwrite(ref[f].data(), sizeof(double), ref[f].size(), fh);
+                std::fclose(fh);
+            }
+    }
+
+    if (!o.dump.empty())
+    {
+        std::filesystem::create_directories(o.dump);
+        if (FILE* fh = std::fopen((o.dump + "/zoom.txt").c_str(), "w"))
+        {
+            for (auto const& w : wins) std::fprintf(fh, "%.9g\n", w.zoom);
+            std::fclose(fh);
+        }
+        for (size_t f = 0; f < wins.size(); ++f)
+            if (FILE* fh = std::fopen((o.dump + "/ref_" + std::to_string(f) + ".bin").c_str(), "wb"))
             {
                 std::fwrite(ref[f].data(), sizeof(double), ref[f].size(), fh);
                 std::fclose(fh);

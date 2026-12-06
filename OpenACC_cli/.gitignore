@@ -4,6 +4,7 @@
 main
 bench_integrators
 bench_zoom
+bench_christoffel
 
 # Data and caches. The directories themselves are kept in the tree via
 # .gitkeep so a fresh clone has somewhere to write; only their contents are
@@ -25,3 +26,4 @@ squashfs-root/
 
 # NVHPC runtime copied next to main by make
 lib/
+tests/christoffel_variants.h

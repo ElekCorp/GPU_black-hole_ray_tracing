@@ -64,7 +64,7 @@ BENCH_KERNEL_OBJS := $(foreach k,$(shell seq 0 $$(($(BENCH_SHARDS)-1))),tests/be
 BENCH_HEADERS := $(HEADERS) tests/bench_common.h
 
 # Build the shards in parallel even when make is run without -j.
-ifneq ($(filter bench_integrators bench_zoom,$(MAKECMDGOALS)),)
+ifneq ($(filter bench_integrators bench_zoom bench_christoffel,$(MAKECMDGOALS)),)
 MAKEFLAGS += -j$(shell nproc)
 endif
 
@@ -84,9 +84,13 @@ tests/bench_zoom.o: tests/bench_zoom.cpp $(BENCH_HEADERS)
 bench_zoom: tests/bench_zoom.o $(BENCH_KERNEL_OBJS) cli_parser.o
 	$(CXX) $(BENCH_CFLAGS) -o $@ $^ -lm
 
+# christoffel() variants (tools/gen_christoffel.py -> tests/christoffel_variants.h), accuracy + speed.
+bench_christoffel: tests/bench_christoffel.cpp tests/christoffel_variants.h $(HEADERS)
+	$(CXX) $(BENCH_CFLAGS) -o $@ tests/bench_christoffel.cpp -lm
+
 # Cleanup
 clean:
-	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET) bench_integrators bench_zoom tests/*.o
+	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET) bench_integrators bench_zoom bench_christoffel tests/*.o
 	$(RM) -r lib
 
 # Example NVIDIA flags:

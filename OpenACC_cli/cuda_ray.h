@@ -2,7 +2,7 @@
 //
 //   christoffel()      d(v)/d(lambda) of a light ray in the Kerr-Newman metric (generated code)
 //   RK_*_integrator    one integrator step + step size control
-//   initial_velocity() the ray through pixel (i, j) of the (zoomed) screen
+//   initial_velocity() the ray through pixel (i, j) of the (zoomed) screen (camera precision FP_zoom)
 //   equator_crossing() did the last step cross the disk plane, and where (refine_crossing())
 //   trace_ray()        follows one ray until it hits something; returns a ray_result
 //   ray_step_T()       the kernel: trace_ray() for every pixel, on the GPU
@@ -22,74 +22,191 @@ inline FP pown(FP const x, int const n);
 // Geodesic equation
 // ---------------------------------------------------------------------------------------------
 
+// Generated: tools/gen_christoffel.py variant LSD_c2_O3e_a0 (chosen by tests/bench_christoffel.cpp;
+// regenerate with  gen_christoffel.py && make bench_christoffel && gen_christoffel.py --install NAME).
 template <class FP>
 inline void christoffel(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, FP const* const __restrict__ v, FP* const __restrict__ ch)
 {
-    FP a = hole.a;
-    FP Q = hole.Q;
-    FP rs = hole.rs;
-
-    FP y = x[2];
-
-    FP x0 = pown(Q, 2) - rs*x[1];
-    FP x1 = -x0;
-    FP x2 = pown(a, 2);
-    FP x3 = sin(y);
-    FP x4 = pown(x3, 2);
-    FP x5 = x2*x4;
-    FP x6 = pown(x[1], 2);
-    FP x7 = x0 + x2 + x6;
-    FP x8 = x2*x4 - x7;
-    FP x9 = x5*x7;
-    FP x10 = 2*x2;
-    FP x11 = x2*x2 + pown(x[1], 4) + x10*x6;
-    FP x12 = x11 - x9;
-    FP x13 = pown(-pown(x1, 2)*x5 + x12*x8, -1);
-    FP x14 = cos(y);
-    FP x15 = pown(x14, 2)*x2 + x6;
-    FP x16 = pown(x15, -1);
-    FP x17 = -rs + 2*x[1]*x1*x16;
-    FP x18 = v[3]*x4;
-    FP x19 = a*x17*x18;
-    FP x20 = 2*x[1];
-    FP x21 = x16*x5;
-    FP x22 = -rs - 2*x[1]*x16*x7 + x20*x21 + x20;
-    FP x23 = -x22;
-    FP x24 = x21 + 1;
-    FP x25 = x1*x24;
-    FP x26 = x16*x7;
-    FP x27 = x24 - x26;
-    FP x28 = a*v[0];
-    FP x29 = -v[3]*x25 + x27*x28;
-    FP x30 = v[2]*x14;
-    FP x31 = 2*a*x3*x30;
-    FP x32 = rs - x20;
-    FP x33 = 4*pown(x[1], 3) + 4*x[1]*x2;
-    FP x34 = v[1]*x3;
-    FP x35 = x11 - 2*x9;
-    FP x36 = 2*v[2]*x14*(-v[3]*(x12*x21 + x35) + x25*x28) - x34*(v[3]*(-x12*x16*x20 + x32*x5 + x33) + x17*x28);
-    FP x37 = a*x1;
-    FP x38 = pown(v[2], 2);
-    FP x39 = x18*x28;
-    FP x40 = pown(x7, -1);
-    FP x41 = pown(x15, -2);
-    FP x42 = x1*x41;
-    FP x43 = FP(0.5)*x16;
-    FP x44 = pown(v[3], 2);
-    FP x45 = x4*x44;
-    FP x46 = pown(v[1], 2)*x40;
-    FP x47 = x12*x41;
-    FP x48 = pown(v[0], 2);
-    FP x49 = x14*x3;
-    FP x50 = x2*x49;
-    FP x51 = x16*x49;
-    FP x52 = 2*v[3];
-    FP x53 = x14*pown(x3, 3);
-
-    ch[0] = x13*(-x12*(v[1]*(v[0]*x23 + x19) + x29*x31) + x3*x36*x37);
-    ch[1] = x26*(-rs*x16*x39 + x[1]*x38 - x[1]*x45*x47 + x10*x30*x34*x40 + x20*x39*x42 + x23*x43*x48 + x43*x45*(x32*x5 + x33) - FP(0.5)*x46*(x15*x32*x40 + x20));
-    ch[2] = -x16*(pown(a, 3)*v[0]*x42*x52*x53 + v[1]*v[2]*x20 + x1*x28*x51*x52 - x16*x27*x48*x50 - x2*x44*x47*x53 - x35*x44*x51 - x38*x50 + x46*x50);
-    ch[3] = x13*(x37*(v[1]*(v[0]*x22 - x19) - x29*x31) + x36*x8/x3);
+    if (hole.a == FP(0))
+    {
+        FP const Q = hole.Q;
+        FP const rs = hole.rs;
+        FP const sn = sin(x[2]);
+        FP const cs = cos(x[2]);
+        FP const Sg = x[1] * x[1];
+        FP const Dl = x[1] * x[1] - rs * x[1] + Q * Q;
+        FP const iSg = FP(1) / Sg;
+        FP const iDl = FP(1) / Dl;
+        FP const isn = FP(1) / sn;
+        FP w1, w2, w3, w4, w5, w6, w7, w8, w9, L0, L1, L2, L3;
+        w1 = pown(iSg,2);
+        w2 = w1*pown(x[1],2);
+        w2 = -w2+2*iSg;
+        w2 = w2*pown(sn,2)*pown(x[1],3);
+        w3 = -v[1]*w2;
+        w4 = iSg*pown(x[1],4)*cs*sn;
+        w5 = -v[2]*w4;
+        w3 = w3+w5;
+        w3 = 2*v[3]*w3;
+        w5 = pown(v[3],2);
+        w4 = w5*w4;
+        w6 = 2*x[1];
+        w7 = -v[2]*v[1]*w6;
+        w4 = w7+w4;
+        w7 = rs*iSg;
+        w1 = w1*Dl;
+        w1 = w1-iSg;
+        w8 = x[1]*w1;
+        w8 = w8+FP(1.0/2.0)*w7;
+        w8 = w8*pown(v[0],2);
+        w2 = w5*w2;
+        w5 = x[1]-FP(1.0/2.0)*rs;
+        w5 = iDl*Sg*w5;
+        w5 = -x[1]+w5;
+        w5 = iDl*w5*pown(v[1],2);
+        w9 = x[1]*pown(v[2],2);
+        w2 = w2+w9+w5+w8;
+        w1 = -w1*w6;
+        w1 = w1-w7;
+        w1 = v[0]*v[1]*w1;
+        L0 = (w1);
+        L1 = (w2);
+        L2 = (w4);
+        L3 = (w3);
+        ch[0] = -L0*iDl*iSg*pown(x[1], 4);
+        ch[1] = Dl*L1*iSg;
+        ch[2] = L2*iSg;
+        ch[3] = L3*iSg*pown(isn, 2);
+        return;
+    }
+    FP const a = hole.a;
+    FP const Q = hole.Q;
+    FP const rs = hole.rs;
+    FP const sn = sin(x[2]);
+    FP const cs = cos(x[2]);
+    FP const Sg = x[1] * x[1] + a * a * cs * cs;
+    FP const Dl = x[1] * x[1] - rs * x[1] + a * a + Q * Q;
+    FP const iSg = FP(1) / Sg;
+    FP const iDl = FP(1) / Dl;
+    FP const isn = FP(1) / sn;
+    FP w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16, w17, w18, L0, L1, L2, L3, u1, u2, u3, u4, u5;
+    w1 = 2*iSg;
+    w2 = pown(sn,2);
+    w3 = w2*iSg;
+    w4 = w1-w3;
+    w4 = w4*w2;
+    w5 = pown(sn,4);
+    w6 = Dl*pown(iSg,2);
+    w7 = w5*w6;
+    w8 = a*iSg;
+    w9 = pown(w8,2);
+    w10 = w9*w2;
+    w4 = w4+w7-w10;
+    w7 = pown(a,2);
+    w4 = w4*w7;
+    w3 = w3-w10;
+    w11 = sn*iSg;
+    w12 = pown(w11,2);
+    w13 = pown(x[1],2);
+    w14 = w12*w13;
+    w3 = -w14+2*w3;
+    w3 = w3*w13;
+    w3 = w3+w4;
+    w4 = 2*x[1];
+    w14 = -w3*w4;
+    w15 = rs*iSg;
+    w5 = w7*w5*w15;
+    w14 = -w5+w14;
+    w14 = v[1]*w14;
+    w16 = pown(sn,3);
+    w9 = w9*w16;
+    w9 = w9+w11;
+    w11 = w6*pown(sn,5);
+    w11 = w11-w9;
+    w11 = w11*w7;
+    w1 = Dl*w1*w16;
+    w1 = w11+w1;
+    w1 = w1*w7;
+    w11 = w13+2*w7;
+    w11 = w13*w9*w11;
+    w1 = w1-w11;
+    w11 = 2*cs;
+    w13 = w11*v[2];
+    w16 = w1*w13;
+    w14 = w14+w16;
+    w14 = v[3]*w14;
+    w16 = rs*x[1]*a;
+    w17 = a*pown(Q,2);
+    w16 = w16-w17;
+    w17 = w9*w16;
+    w18 = w17*w13;
+    w12 = w4*w12*w16;
+    w2 = rs*w2*w8;
+    w2 = w12-w2;
+    w8 = w2*v[1];
+    w8 = w18-w8;
+    w12 = v[0]*w8;
+    w12 = w12+w14;
+    w1 = -v[3]*cs*w1;
+    w11 = -v[0]*w17*w11;
+    w1 = w11+w1;
+    w1 = v[3]*w1;
+    w11 = pown(v[2],2);
+    w14 = pown(v[1],2);
+    w16 = -iDl*w14;
+    w16 = w11+w16;
+    w17 = w7*sn;
+    w16 = w17*w16;
+    w18 = w6*sn;
+    w9 = w18-w9;
+    w7 = w9*w7;
+    w9 = pown(v[0],2);
+    w18 = -w9*w7;
+    w16 = w18+w16;
+    w16 = cs*w16;
+    w18 = 2*v[2];
+    w18 = -v[1]*x[1]*w18;
+    w1 = w1+w18+w16;
+    w3 = x[1]*w3;
+    w3 = FP(1.0/2.0)*w5+w3;
+    w3 = v[3]*w3;
+    w2 = v[0]*w2;
+    w2 = w2+w3;
+    w2 = v[3]*w2;
+    w3 = -FP(1.0/2.0)*rs+x[1];
+    w3 = iDl*Sg*w3;
+    w3 = -x[1]+w3;
+    w3 = w14*w3;
+    w5 = v[1]*w13*w17;
+    w3 = w5+w3;
+    w3 = iDl*w3;
+    w5 = iSg+w10-w6;
+    w6 = -x[1]*w5;
+    w6 = FP(1.0/2.0)*w15+w6;
+    w6 = w6*w9;
+    w9 = x[1]*w11;
+    w2 = w2+w6+w9+w3;
+    w3 = v[3]*w8;
+    w4 = w5*w4;
+    w4 = -w15+w4;
+    w4 = v[1]*w4;
+    w5 = w13*w7;
+    w4 = w4+w5;
+    w4 = v[0]*w4;
+    w3 = w4+w3;
+    L0 = (w3);
+    L1 = (w2);
+    L2 = (w1);
+    L3 = (w12);
+    u1 = L0*iDl;
+    u2 = L3*iDl;
+    u3 = a*rs*x[1];
+    u4 = pown(Q, 2);
+    u5 = pown(a, 2);
+    ch[0] = iSg*(-2*L0*iDl*u5*pown(x[1], 2) + L0*pown(sn, 2)*u5 + L3*a*iDl*u4 - pown(a, 4)*u1 - u1*pown(x[1], 4) - u2*u3);
+    ch[1] = Dl*L1*iSg;
+    ch[2] = L2*iSg;
+    ch[3] = iSg*(L3*pown(isn, 2) + a*u1*u4 - u1*u3 - u2*u5);
 }
 
 // x^n for a small integer n (christoffel() uses n = -2..4).
@@ -329,63 +446,92 @@ inline int64_t step_budget(FP const errormax, FP const de0, FP const sugar_ki)
 // Camera
 // ---------------------------------------------------------------------------------------------
 
-// The 4-velocity of the ray through pixel (i, j).
+// The initial 4-velocity of the ray through pixel (i, j), in two steps:
+//   screen_direction()  pixel -> unit direction in the camera's local flat frame (metric-independent)
+//   camera_tetrad()     local direction -> coordinate 4-velocity (the only metric-specific part)
+// Both run in FP_zoom (zoom_precision_t<FP> unless given).  At zoom Z, neighbouring pixels differ
+// by ~1/Z of the frame, and the virtual screen is Z frames wide: the pixel position must resolve
+// that, so the camera arithmetic is done wider than FP and only the result is rounded to FP.
 //
 // Zoom: the full image is a virtual screen of SZELESregi x MAGASregi pixels; the rendered
 // SZELES x MAGAS frame shows its columns ikezd..iveg (and the rows from jkezd down, in the same
 // aspect ratio).  Without zoom SZELESregi = iveg = SZELES and ikezd = jkezd = 0.
-// The direction is built in flat space (screen at distance kepernyo_tav, height kepernyo_high),
-// rotated by the axis-angle vector Omega, and then turned into a Kerr 4-velocity at the camera.
+
+// The precision of the camera arithmetic: the wider of FP and double (float -> double, double ->
+// double, long double -> long double).  Specialize it for another choice, e.g. a double-double
+// type for zooms beyond what double resolves (~1e12x).  It needs +-*/, sqrt, sin, cos and
+// conversion from FP and from int64_t.
 template <class FP>
+struct zoom_precision { using type = decltype(FP() + double()); };
+template <class FP>
+using zoom_precision_t = typename zoom_precision<FP>::type;
+
+// Unit direction n (x, y, z) of pixel (i, j) in the camera frame: the screen at distance
+// kepernyo_tav, height kepernyo_high, rotated by the axis-angle vector Omega.  The offset from the
+// screen centre is taken in integers first, so it is exact whatever the zoom.
+template <class FP_zoom, class FP>
+inline void screen_direction(uint64_t const i, uint64_t const j, kerr_black_hole<FP> const& hole, uint64_t const SZELESregi, uint64_t const MAGASregi, uint64_t const ikezd, uint64_t const jkezd, uint64_t const iveg, FP_zoom* const n)
+{
+    FP_zoom const px = FP_zoom(iveg - ikezd) / FP_zoom(int64_t(hole.SZELES));   // virtual pixels per frame pixel
+    // twice the offset of the frame's corner from the screen centre, in virtual pixels
+    FP_zoom const i0 = FP_zoom(int64_t(2 * ikezd) - int64_t(SZELESregi));
+    FP_zoom const j0 = FP_zoom(int64_t(MAGASregi) - int64_t(2 * jkezd));
+    FP_zoom const scale = FP_zoom(hole.kepernyo_high) / FP_zoom(int64_t(MAGASregi));   // screen units per virtual pixel
+    FP_zoom const xs = FP_zoom(hole.kepernyo_tav);
+    FP_zoom const ys = scale * (j0 / 2 - FP_zoom(int64_t(j)) * px);
+    FP_zoom const zs = scale * (i0 / 2 + FP_zoom(int64_t(i)) * px);
+    FP_zoom const norm = sqrt(xs * xs + ys * ys + zs * zs);
+    FP_zoom const d[3] = {xs / norm, ys / norm, zs / norm};
+
+    // Rodrigues' formula R = cos(phi) I + sin(phi) [u]x + (1 - cos(phi)) u u^T, phi = |Omega|,
+    // u = Omega / |Omega|
+    FP_zoom const O[3] = {FP_zoom(hole.Omega_1), FP_zoom(hole.Omega_2), FP_zoom(hole.Omega_3)};
+    FP_zoom const phi = sqrt(O[0] * O[0] + O[1] * O[1] + O[2] * O[2]);
+    FP_zoom const u[3] = {phi == 0 ? FP_zoom(1) : O[0] / phi, phi == 0 ? FP_zoom(0) : O[1] / phi, phi == 0 ? FP_zoom(0) : O[2] / phi};
+    FP_zoom const c = cos(phi);
+    FP_zoom const s = sin(phi);
+    FP_zoom const C = 1 - c;
+    n[0] = (c + u[0] * u[0] * C) * d[0] + (u[0] * u[1] * C - u[2] * s) * d[1] + (u[0] * u[2] * C + u[1] * s) * d[2];
+    n[1] = (u[0] * u[1] * C + u[2] * s) * d[0] + (c + u[1] * u[1] * C) * d[1] + (u[1] * u[2] * C - u[0] * s) * d[2];
+    n[2] = (u[0] * u[2] * C - u[1] * s) * d[0] + (u[1] * u[2] * C + u[0] * s) * d[1] + (c + u[2] * u[2] * C) * d[2];
+}
+
+// The coordinate 4-velocity v of a photon that the camera, at (r_0, theta_0), sees arrive from
+// the local direction n (x, y, z = the r, theta, phi axes of its orthonormal frame).  The frame is
+// the Kerr-Newman Carter tetrad; orthonormal, so v (= e_t + n^a e_a) is null:
+//   e_t = ((r^2+a^2) d_t + a d_phi) / (rho sqrt(Delta))     e_r = sqrt(Delta)/rho d_r
+//   e_phi = (a sin^2(theta) d_t + d_phi) / (rho sin(theta))  e_theta = d_theta / rho
+// For another metric, replace this with that metric's tetrad at the camera.
+template <class FP_zoom, class FP>
+inline void camera_tetrad(kerr_black_hole<FP> const& hole, FP_zoom const* const n, FP_zoom* const v)
+{
+    FP_zoom const r = FP_zoom(hole.r_0);
+    FP_zoom const theta = FP_zoom(hole.theta_0);
+    FP_zoom const a = FP_zoom(hole.a);
+    FP_zoom const rs = FP_zoom(hole.rs);
+    FP_zoom const Q = FP_zoom(hole.Q);
+    FP_zoom const sn = sin(theta);
+    FP_zoom const cs = cos(theta);
+    FP_zoom const sqrt_delta = sqrt(r * r - rs * r + a * a + Q * Q);
+    FP_zoom const rho = sqrt(r * r + a * a * cs * cs);
+
+    v[0] = ((r * r + a * a) / sqrt_delta + n[2] * a * sn) / rho;
+    v[1] = n[0] * sqrt_delta / rho;
+    v[2] = n[1] / rho;
+    v[3] = (a / sqrt_delta + n[2] / sn) / rho;
+}
+
+template <class FP, class FP_zoom = zoom_precision_t<FP>>
 inline void initial_velocity(uint64_t const i, uint64_t const j, kerr_black_hole<FP> const& hole, uint64_t const SZELESregi, uint64_t const MAGASregi, uint64_t const ikezd, uint64_t const jkezd, uint64_t const iveg, FP* const v)
 {
-    // flat-space direction (the screen-plane arithmetic is partly in double, as it always was)
-    double const xs = hole.kepernyo_tav;
-    double const high = hole.kepernyo_high;
-    FP const SZELES = FP(int(hole.SZELES));
-    FP const ir = FP(ikezd) + (FP(i) / SZELES) * (FP(iveg) - FP(ikezd));
-    FP const jr = FP(jkezd) + (FP(j) / SZELES) * (FP(iveg) - FP(ikezd));   // SZELES/MAGAS = (iveg-ikezd)/(jveg-jkezd)
-    FP const ys = (high / MAGASregi) * (FP(MAGASregi) / 2 - jr);
-    FP const zs = (high / MAGASregi) * (ir - FP(SZELESregi) / 2);
-    FP const norm = sqrt(xs * xs + ys * ys + zs * zs);
-    FP x[D] = {FP(1.0), FP(xs / norm), ys / norm, zs / norm};
-
-    // rotation by angle phi = |Omega| around u = Omega / |Omega|
-    FP const phi = sqrt(hole.Omega_1 * hole.Omega_1 + hole.Omega_2 * hole.Omega_2 + hole.Omega_3 * hole.Omega_3);
-    FP u[D - 1] = {hole.Omega_1 / phi, hole.Omega_2 / phi, hole.Omega_3 / phi};
-    if (phi == 0.0)
+    FP_zoom n[3];
+    FP_zoom vz[D];
+    screen_direction(i, j, hole, SZELESregi, MAGASregi, ikezd, jkezd, iveg, n);
+    camera_tetrad(hole, n, vz);
+    for (int k = 0; k < D; ++k)
     {
-        u[0] = 1.0;
-        u[1] = 0.0;
-        u[2] = 0.0;
+        v[k] = FP(vz[k]);
     }
-    // Rodrigues' formula R = cos(phi) I + sin(phi) [u]x + (1 - cos(phi)) u u^T
-    FP const c = cos(phi);
-    FP const s = sin(phi);
-    FP const C = 1 - c;
-    FP const x1 = (c + u[0] * u[0] * C) * x[1] + (u[0] * u[1] * C - u[2] * s) * x[2] + (u[0] * u[2] * C + u[1] * s) * x[3];
-    FP const x2 = (u[0] * u[1] * C + u[2] * s) * x[1] + (c + u[1] * u[1] * C) * x[2] + (u[1] * u[2] * C - u[0] * s) * x[3];
-    FP const x3 = (u[0] * u[2] * C - u[1] * s) * x[1] + (u[1] * u[2] * C + u[0] * s) * x[2] + (c + u[2] * u[2] * C) * x[3];
-    x[1] = x1;
-    x[2] = x2;
-    x[3] = x3;
-
-    // flat (t, x, y, z) -> Kerr-Newman (t, r, theta, phi) components at the camera position, with
-    // the Carter tetrad (orthonormal, so the unit flat direction with x[0] = 1 gives a null ray):
-    //   e_t = ((r^2+a^2) d_t + a d_phi) / (rho sqrt(Delta))    e_r = sqrt(Delta)/rho d_r
-    //   e_phi = (a sin^2(theta) d_t + d_phi) / (rho sin(theta)) e_theta = d_theta / rho
-    FP const r_0 = hole.r_0;
-    FP const theta_0 = hole.theta_0;
-    FP const a = hole.a;
-    FP const sin0 = sin(theta_0);
-    FP const cos0 = cos(theta_0);
-    FP const sqrt_delta = sqrt(r_0 * r_0 - hole.rs * r_0 + a * a + hole.Q * hole.Q);
-    FP const rho = sqrt(r_0 * r_0 + a * a * cos0 * cos0);
-
-    v[0] = (x[0] * (r_0 * r_0 + a * a) / sqrt_delta + x[3] * a * sin0) / rho;
-    v[1] = x[1] * sqrt_delta / rho;
-    v[2] = x[2] / rho;
-    v[3] = (x[0] * a / sqrt_delta + x[3] / sin0) / rho;
 }
 
 // ---------------------------------------------------------------------------------------------
