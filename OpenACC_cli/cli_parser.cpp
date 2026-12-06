@@ -37,11 +37,8 @@ void parse_args(int argc, char* argv[], Params& p)
             *float_args[arg] = std::stod(argv[++i]);
         }
         else if (int_args.count(arg)) {
-            
-	//auto [ptr,ec] =
-	++i;
-	std::from_chars(argv[i],argv[i]+std::strlen(argv[i]),*int_args[arg]);
-	
+            ++i;
+            std::from_chars(argv[i], argv[i] + std::strlen(argv[i]), *int_args[arg]);
         }
     }
     for (int i = 1; i < argc; i++) {

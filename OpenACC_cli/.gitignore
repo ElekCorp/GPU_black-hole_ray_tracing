@@ -2,6 +2,8 @@
 *.o
 *.d
 main
+bench_integrators
+bench_zoom
 
 # Data and caches. The directories themselves are kept in the tree via
 # .gitkeep so a fresh clone has somewhere to write; only their contents are
@@ -20,3 +22,6 @@ web_images/*
 *.AppImage
 AppDir/
 squashfs-root/
+
+# NVHPC runtime copied next to main by make
+lib/

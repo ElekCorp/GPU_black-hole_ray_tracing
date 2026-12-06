@@ -24,12 +24,26 @@ OBJECTS := $(SOURCES:.cpp=.o)
 
 TARGET := main
 
+# With nvc++, main needs the NVHPC runtime libraries. They are copied to lib/ next to it and
+# found through an $ORIGIN rpath, so main also runs outside the compiler's environment (on the
+# host instead of the nvcc distrobox, and in the AppImage).
+ifeq ($(findstring nvc++,$(CXX)),nvc++)
+NVHPC_LIB := $(abspath $(dir $(shell command -v nvc++))/../lib)
+RUNTIME_LIBS := libacchost.so libaccdevaux.so libaccdevice.so libnvhpcatm.so libnvomp.so libnvcpumath.so libnvc.so
+LDFLAGS := -Wl,-rpath,'$$ORIGIN/lib'
+RUNTIME := $(addprefix lib/,$(RUNTIME_LIBS))
+endif
+
 # Default target
-all: $(TARGET)
+all: $(TARGET) $(RUNTIME)
 
 # Link
 $(TARGET): $(OBJECTS)
-	$(CXX) $(CFLAGS) -o $@ $^ -lm
+	$(CXX) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lm
+
+lib/%.so: $(NVHPC_LIB)/%.so
+	@mkdir -p lib
+	cp -L $< $@
 
 # Compile with header dependencies
 %.o: %.cpp $(HEADERS)
@@ -73,6 +87,7 @@ bench_zoom: tests/bench_zoom.o $(BENCH_KERNEL_OBJS) cli_parser.o
 # Cleanup
 clean:
 	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET) bench_integrators bench_zoom tests/*.o
+	$(RM) -r lib
 
 # Example NVIDIA flags:
 # -gpu=cc61,fastmath -Mipa=fast -Minfo=all

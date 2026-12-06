@@ -1,113 +1,56 @@
 #ifndef BLACK_HOLE_H
 #define BLACK_HOLE_H
 
-#include <cstdio>
-//#include <math.h>
-#include <inttypes.h>
+#include <math.h>
+#include <stdint.h>
 
-#include <iostream>
+#define D 4   // spacetime dimensions; coordinates are (t, r, theta, phi)
 
-//#include "debugmalloc.h"
-
-#define D 4
-
+// Everything a ray needs to know about the scene: the Kerr-Newman hole, the camera, the disk and
+// the integration settings.  Built on the host and copied to the GPU by the kernel.
 template <class FP>
 class kerr_black_hole
 {
 public:
+    uint64_t SZELES;   // rendered frame width, pixels
+    uint64_t MAGAS;    // rendered frame height, pixels
 
-	uint64_t SZELES;// 512//1024//1808//1024//8192
-	uint64_t MAGAS;//512//608//512//8192 esetén még mûködik
+    FP errormax;       // allowed local error per step (step_error() in cuda_ray.h)
+    FP de0;            // largest step
 
+    FP rs;             // Schwarzschild radius, 2M
+    FP a;              // spin
+    FP Q;              // charge
 
-	FP errormax;
-	FP de0;
+    FP t_0;            // camera position
+    FP r_0;
+    FP theta_0;        // must not be 0
+    FP phi_0;
 
-	FP rs;//rs=2*m
+    FP kepernyo_high;  // screen height
+    FP kepernyo_tav;   // screen distance
 
+    FP sugar_be;       // a ray that gets inside this radius has fallen in (outer horizon + 0.001)
+    FP sugar_ki;       // a ray that gets outside this radius has escaped
+    FP sugar_kicsi;    // disk inner radius
+    FP sugar_nagy;     // disk outer radius
 
-	FP a;
-	FP Q;
+    FP Omega_1;        // camera rotation, axis-angle vector
+    FP Omega_2;
+    FP Omega_3;
 
-
-
-	FP t_0;
-	FP r_0;
-	FP theta_0;//ne legyen nulla
-	FP phi_0;
-
-	FP kepernyo_high;
-	FP kepernyo_tav;//0.4;//0.75
-	FP arany;
-
-	FP sugar_ki;
-
-	FP sugar_kicsi;
-	FP sugar_nagy;
-
-	FP Omega_1;
-	FP Omega_2;
-	FP Omega_3;
-
-
-
-
-
-
-	void iro(void)
-	{
-		printf("%" PRIu64 ",%" PRIu64 ",%f", SZELES, MAGAS, de0);
-	}
-
-	kerr_black_hole(uint64_t const SZELES, uint64_t const MAGAS, FP const* const x, FP const* const Omega, FP const a, FP const Q, FP const rs, FP const errormax, FP const de0, FP const kepernyo_high, FP const kepernyo_tav, FP const sugar_ki, FP const gyuru_sugar_kicsi, FP const gyuru_sugar_nagy)
-	{
-		this->SZELES = SZELES;
-		this->MAGAS = MAGAS;//512//608//512//8192 esetén még mûködik
-
-
-		this->errormax = errormax;
-		this->de0 = de0;
-
-		this->rs = rs;//rs=2*m
-
-
-		this->a = a;
-		this->Q = Q;
-
-
-
-		this->t_0 = x[0];
-		this->r_0 = x[1];
-		this->theta_0 = x[2];//ne legyen nulla
-		this->phi_0 = x[3];
-
-		this->kepernyo_high = kepernyo_high;
-		this->kepernyo_tav = kepernyo_tav;//0.4;//0.75
-		this->arany = kepernyo_high / MAGAS;
-
-		this->sugar_ki = sugar_ki;
-
-		this->sugar_kicsi = gyuru_sugar_kicsi;
-		this->sugar_nagy = gyuru_sugar_nagy;
-
-		this->Omega_1 = Omega[0];
-		this->Omega_2 = Omega[1];
-		this->Omega_3 = Omega[2];
-
-	}
-
-	/*__host__ __device__ kerr_black_hole(const kerr_black_hole& x)
-	{
-
-	}*/
-
-
-	/*~kerr_black_hole()
-	{
-
-	}*/
-
+    kerr_black_hole(uint64_t const SZELES, uint64_t const MAGAS, FP const* const x, FP const* const Omega, FP const a, FP const Q, FP const rs, FP const errormax, FP const de0, FP const kepernyo_high, FP const kepernyo_tav, FP const sugar_ki, FP const gyuru_sugar_kicsi, FP const gyuru_sugar_nagy)
+        : SZELES(SZELES), MAGAS(MAGAS), errormax(errormax), de0(de0), rs(rs), a(a), Q(Q),
+          t_0(x[0]), r_0(x[1]), theta_0(x[2]), phi_0(x[3]),
+          kepernyo_high(kepernyo_high), kepernyo_tav(kepernyo_tav),
+          sugar_be(0), sugar_ki(sugar_ki), sugar_kicsi(gyuru_sugar_kicsi), sugar_nagy(gyuru_sugar_nagy),
+          Omega_1(Omega[0]), Omega_2(Omega[1]), Omega_3(Omega[2])
+    {
+        if ((rs * rs - 4 * (a * a + Q * Q)) > 0.0)   // no horizon (naked singularity): sugar_be stays 0
+        {
+            sugar_be = (rs + sqrt(rs * rs - 4 * (a * a + Q * Q))) / 2 + 0.001;
+        }
+    }
 };
-
 
 #endif // BLACK_HOLE_H

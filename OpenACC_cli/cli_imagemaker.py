@@ -1,82 +1,36 @@
-# -*- coding: utf-8 -*-
-"""
-Created on Thu Jun 24 19:26:46 2021
+"""Turns the frame main writes (web_images/kep_cli.dat) into web_images/blackhole_cli.png.
 
-@author: elekp
+The .dat file holds int32 MAGAS, int32 SZELES, then MAGAS*SZELES float32 values in column-major
+order: the disk radius where the ray hit the disk, 0 if it fell in or escaped, -1 if it failed.
+Disk hits are coloured in red, green and blue bands by radius.
+
+usage: python cli_imagemaker.py [input.dat [output.png]]
 """
+import sys
+
+import numpy as np
 from PIL import Image
 
-from datetime import datetime
-from math import log
 
-import struct
+def dat_to_image(path):
+    with open(path, "rb") as f:
+        magas, szeles = np.fromfile(f, dtype="<i4", count=2)
+        x = np.fromfile(f, dtype="<f4", count=int(magas) * int(szeles))
+    x = x.reshape(szeles, magas).T.astype(np.float64)   # rows = image rows
 
-
-now = datetime.now() # current date and time
-
-im=[]
-
-num_of_frames=1
-
-for num in range(num_of_frames):
-    filename="./web_images/kep_cli.dat"#"data"+str(num//100)+str((num%100)//10)+str((num%100)%10)+".dat"#_double
-    print(filename)
-    file = open(filename, 'rb')
-    a=int.from_bytes(file.read(4),byteorder='little', signed=True)
-    b=int.from_bytes(file.read(4),byteorder='little', signed=True)
-
-    print(a)
-    print(b)
+    rgb = np.zeros((magas, szeles, 3), dtype=np.uint8)
+    hit = (x != 0) & (x != -1)
+    T = x[hit] / 0.5 * 256 * 4
+    band = (T // 256) % 3                    # which of red, green, blue
+    shade = (255 - (T % 256) / 1.1).astype(np.uint8)
+    for c in range(3):
+        channel = np.zeros(T.shape, dtype=np.uint8)
+        channel[band == c] = shade[band == c]
+        rgb[..., c][hit] = channel
+    return Image.fromarray(rgb, "RGB")
 
 
-
-    xmax=0.0
-    img = Image.new( 'RGB', (b,a), "black") # Create a new black image
-    pixels = img.load() # Create the pixel map
-    for i in range(img.size[0]):    # For every pixel:
-        for j in range(img.size[1]):
-            x=struct.unpack('f', file.read(4))[0]
-            if(xmax<x):
-                xmax=x
-            if (x==0):
-                pixels[i,j] = (0, 0, 0)
-            elif(x==-1):
-                pixels[i,j] = (0, 0, 0)#(255, 0, 0)#(255, 255, 255)#
-            else:
-                
-                T=x/0.5*256*4
-                r=1.1
-                if((T//256)%3==0):
-                    T=T%256
-                    pixels[i,j] = (int(255-T/r), 0, 0)
-                elif((T//256)%3==1):
-                    T=T%256
-                    pixels[i,j] = (0, int(255-T/r), 0)
-                elif((T//256)%3==2):
-                    T=T%256
-                    pixels[i,j] = (0, 0, int(255-T/r))
-                #pixels[i,j] = (0, 255, 0) ha 1 szinure akarjuk
-                    
-                
-    im.append(img)
-    
-    nevex="./web_images/blackhole_cli"#"blackholle"+now.strftime("%m_%d_%Y_%H_%M_%S")+"__"+str(num)
-    #windows#"C:\\Users\\elekp\\source\\repos\\kerr_class_szines_kep\\kerr_class_szines_kep\\kepekx\\blackholle"+now.strftime("%m_%d_%Y_%H_%M_%S")+"__"+str(num)
-    img.save(nevex+".png")
-        
-print(xmax)
-#img.show()
-neve="blackhole_cli"
-#"C:\\Users\\elekp\\source\\repos\\kerr_class_szines_kep\\kerr_class_szines_kep\\kepekx\\blackholle"+now.strftime("%m_%d_%Y_%H_%M_%S")
-
-#agif=Image.new( 'RGB', (b,a), "black")
-#agif=im[0]
-
-#for num in range(num_of_frames):
-#    im.append(im[num_of_frames-num-1])
-
-
-
-#agif.save(neve+".gif",save_all=True, append_images=im,loop=0)
-
-#print("kesz")
+if __name__ == "__main__":
+    src = sys.argv[1] if len(sys.argv) > 1 else "./web_images/kep_cli.dat"
+    dst = sys.argv[2] if len(sys.argv) > 2 else "./web_images/blackhole_cli.png"
+    dat_to_image(src).save(dst)

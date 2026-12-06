@@ -26,7 +26,9 @@ void register_shard()
         if constexpr (i % BENCH_NSHARD == BENCH_SHARD)                                       \
             r.push_back({#f, &ray_step_T<FP, f##_integrator>, &ray_outcome_T<FP, f##_integrator>, i}); \
     }
-    BENCH_METHODS(M)
+#define MQ(f, q) M(f)
+    BENCH_METHODS(M, MQ)
+#undef MQ
 #undef M
 }
 

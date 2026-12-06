@@ -1,8 +1,7 @@
 // Renders the same frame as `./main` with no arguments (same Params defaults, same
 // ray_step_T kernel), once per integrator, and times each one.
 //
-// Integrators: the hand-written RK6 and RK38 from cuda_ray.h, plus every
-// function in rk_generated.h (regenerate with `python tools/gen_integrator.py --all
+// Integrators: every function in rk_generated.h (regenerate with `python tools/gen_integrator.py --all
 // -o OpenACC_cli/rk_generated.h`).  The integrator is a template argument of ray_step_T, so
 // each one gets its own GPU kernel with the call inlined, as in main.  The kernels live in
 // bench_kernels.cpp, which the Makefile compiles as several objects in parallel (see bench_common.h).
@@ -47,16 +46,16 @@ kernel_fn<FP> find_method(char const* name)
     std::exit(1);
 }
 
-// Same inputs main.cpp builds before calling makeframe_T.
+// Same inputs main.cpp passes to ray_step_T.
 template <class FP>
 struct Frame
 {
     Params const& p;
     FP x[D];
-    FP Omega[D];   // main passes a D-1 array but the kernel copies in 4 values; pad with 0
+    FP Omega[D - 1];
 
     explicit Frame(Params const& p_)
-        : p(p_), x{FP(p.t_0), FP(p.r_0), FP(p.theta_0), FP(p.phi_0)}, Omega{0, FP(asin(1.0) * 2), 0, 0} {}
+        : p(p_), x{FP(p.t_0), FP(p.r_0), FP(p.theta_0), FP(p.phi_0)}, Omega{0, FP(float(asin(1.0) * 2)), 0} {}
 
     void render(kernel_fn<FP> k, FP* img) const
     {

@@ -8,8 +8,9 @@
 
 // Default --errormax per precision (with the default integrators in cuda_ray.h, see the
 // default_integrator comment there for how they were chosen).
-constexpr double ERRORMAX_DEFAULT_F32 = 3e-4;
-constexpr double ERRORMAX_DEFAULT_F64 = 1e-5;
+// errormax is the allowed local error of one integration step (relative, see step_error()).
+constexpr double ERRORMAX_DEFAULT_F32 = 3e-5;
+constexpr double ERRORMAX_DEFAULT_F64 = 3e-9;
 
 enum class Precession
 {

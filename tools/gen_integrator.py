@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Generate optimized C++ Runge-Kutta step functions from nodepy methods.
 
-The generated functions have the same signature as RK38 / RK6 in
-OpenACC_cli/cuda_ray.h and integrate the geodesic system
+The generated functions are the integrators of OpenACC_cli/cuda_ray.h; they integrate the geodesic system
 
     x' = v,   v' = christoffel(hole, x, v)
 
@@ -12,7 +11,7 @@ for one step of size `de`, updating x and v in place:
     inline void NAME(kerr_black_hole<FP> const& hole,
                      FP* const __restrict__ x, FP* const __restrict__ v, FP& de);
 
-Optimizations over the hand-written versions:
+Optimizations over hand-written Runge-Kutta code:
   * exact rational coefficients from nodepy, emitted as correctly rounded
     literals (the exact fraction is kept in a comment),
   * zero coefficients are dropped and unit coefficients are not multiplied,
@@ -30,7 +29,7 @@ Usage from the command line:
     python tools/gen_integrator.py --list
     python tools/gen_integrator.py --all -o OpenACC_cli/rk_generated.h   # every method (+ _emb variants)
     python tools/gen_integrator.py DP5 Tsit5 RK44 -o OpenACC_cli/rk_generated.h
-    python tools/gen_integrator.py DP5 --embedded --name RK6     # same weights as the current RK6
+    python tools/gen_integrator.py DP5 --embedded --name RK6     # DP5's 4th-order weights (the old RK6)
     python tools/gen_integrator.py DP5 PD8 --selftest            # compile + measure the order
 
 Usage from Python / a notebook (any explicit nodepy method works):
@@ -266,6 +265,129 @@ def generate_function(method, name: str | None = None, embedded: bool = False) -
     ) + "\n"
 
 
+def generate_adaptive_function(method, name: str | None = None) -> str:
+    """C++ source of one error-controlled step attempt for an embedded pair (method.bhat).
+
+    The function does not change x or v.  It takes kv0 = christoffel(x, v), the first stage,
+    which the caller keeps from the previous step, and writes
+
+        xn, vn   the new state, with the main weights b (order p)
+        kvn      christoffel(xn, vn), the next step's first stage; for FSAL methods this is
+                 the last stage, otherwise it is evaluated only when the step is accepted
+
+    and returns step_error() (cuda_ray.h) of the difference between the b and bhat solutions:
+    the step is accepted when the result is not > 1.
+    """
+    A = [[_to_exact(a) for a in row] for row in method.A]
+    b = [_to_exact(x) for x in method.b]
+    bh = [_to_exact(x) for x in method.bhat]
+    s = len(b)
+    d = [b[j] - bh[j] for j in range(s)]
+    label = method_label(method)
+    name = _sanitize(name) if name else _sanitize(f"RK_{label}_adaptive")
+
+    # FSAL: the last stage is evaluated at the new point itself (and only bhat uses it)
+    fsal = s > 1 and b[-1] == 0 and all(A[-1][j] == b[j] for j in range(s - 1))
+
+    live = [False] * s
+    for j in range(s - 1, -1, -1):
+        live[j] = b[j] != 0 or bh[j] != 0 or any(live[k] and A[k][j] != 0 for k in range(j + 1, s))
+    last_reader = [-1] * s
+    for j in range(s):
+        for k in range(j + 1, s):
+            if live[k] and A[k][j] != 0:
+                last_reader[j] = k
+    live_stages = [j for j in range(s) if live[j]]
+    last = s - 1
+
+    def vref(j):
+        if j == 0:
+            return "v"
+        return "vn" if (fsal and j == last) else f"vs{j}"
+
+    def kref(j):
+        return "kvn" if (fsal and j == last) else f"kv{j}"
+
+    consts: dict[sympy.Expr, str] = {}
+    body: list[str] = []
+    for j in live_stages:
+        if j == 0 or (fsal and j == last):
+            continue
+        needs_own_v = b[j] != 0 or bh[j] != 0 or last_reader[j] > j
+        x_terms = [_Term(A[j][k], vref(k)) for k in range(j) if A[j][k] != 0 and live[k]]
+        v_terms = [_Term(A[j][k], kref(k)) for k in range(j) if A[j][k] != 0 and live[k]]
+        vname = vref(j) if needs_own_v else "vtmp"
+        body.append(f"    // stage {j + 1}")
+        if needs_own_v:
+            body.append(f"    FP {vname}[D];")
+        body.append("    for (int i = 0; i < D; ++i)")
+        body.append("    {")
+        body.append(f"        xtmp[i] = x[i] + de * ({_linear_combination(x_terms, consts)});" if x_terms
+                    else "        xtmp[i] = x[i];")
+        body.append(f"        {vname}[i] = v[i] + de * ({_linear_combination(v_terms, consts)});" if v_terms
+                    else f"        {vname}[i] = v[i];")
+        body.append("    }")
+        body.append(f"    FP {kref(j)}[D];")
+        body.append(f"    christoffel(hole, xtmp, {vname}, {kref(j)});")
+        body.append("")
+
+    xb = [_Term(b[j], vref(j)) for j in range(s) if b[j] != 0]
+    vb = [_Term(b[j], kref(j)) for j in range(s) if b[j] != 0]
+    body.append("    // new state (main weights)")
+    body.append("    for (int i = 0; i < D; ++i)")
+    body.append("    {")
+    body.append(f"        xn[i] = x[i] + de * ({_linear_combination(xb, consts)});")
+    body.append(f"        vn[i] = v[i] + de * ({_linear_combination(vb, consts)});")
+    body.append("    }")
+    if fsal:
+        body.append(f"    christoffel(hole, xn, vn, kvn);   // stage {s} (FSAL)")
+    body.append("")
+    xd = [_Term(d[j], vref(j)) for j in range(s) if d[j] != 0]
+    vd = [_Term(d[j], kref(j)) for j in range(s) if d[j] != 0]
+    body.append("    // error estimate: main minus embedded solution")
+    body.append("    FP ex[D];")
+    body.append("    FP ev[D];")
+    body.append("    for (int i = 0; i < D; ++i)")
+    body.append("    {")
+    body.append(f"        ex[i] = de * ({_linear_combination(xd, consts)});")
+    body.append(f"        ev[i] = de * ({_linear_combination(vd, consts)});")
+    body.append("    }")
+    body.append("    FP const err = step_error(hole, x, v, xn, vn, ex, ev);")
+    if not fsal:
+        body.append("    if (!(err > 1))")
+        body.append("    {")
+        body.append("        christoffel(hole, xn, vn, kvn);")
+        body.append("    }")
+    body.append("    return err;")
+
+    head = []
+    for c, cname in consts.items():
+        cm = _comment(c)
+        head.append(f"    constexpr FP {cname} = FP({_literal(c)});" + (f"  // {cm}" if cm else ""))
+    if head:
+        head.append("")
+    scratch = []
+    if any("xtmp" in line for line in body):
+        scratch.append("    FP xtmp[D];")
+    if any("vtmp" in line for line in body):
+        scratch.append("    FP vtmp[D];")
+    if scratch:
+        scratch.append("")
+
+    n_eval = len([j for j in live_stages if j > 0]) + (0 if fsal else 1)
+    doc = [
+        f"// {getattr(method, 'name', label)} -- error-controlled step attempt",
+        f"// order {method.order()}, error estimate order {method.embedded_method.order()}, "
+        f"{n_eval} christoffel() evaluations per accepted step"
+        + (" (FSAL)" if fsal else "") + "; see RK_ADAPTIVE_INTEGRATOR in cuda_ray.h",
+        "// generated by tools/gen_integrator.py from nodepy -- do not edit by hand",
+    ]
+    sig = ("inline FP {name}(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, "
+           "FP const* const __restrict__ v, FP const* const __restrict__ kv0, FP const de, "
+           "FP* const __restrict__ xn, FP* const __restrict__ vn, FP* const __restrict__ kvn)").format(name=name)
+    return "\n".join(doc + ["template <class FP>", sig, "{"] + head + scratch + body + ["}"]) + "\n"
+
+
 def default_name(method, embedded: bool = False) -> str:
     return _sanitize(f"RK_{method_label(method)}{'_emb' if embedded else ''}")
 
@@ -289,6 +411,9 @@ def generate_header(methods, names=None, embedded=False, guard="RK_GENERATED_H")
     emb = embedded if isinstance(embedded, (list, tuple)) else [embedded] * len(methods)
     names = unique_names(methods, names, emb)
     funcs = [generate_function(m, n, e) for m, n, e in zip(methods, names, emb)]
+    # an error-controlled variant of every method that has embedded weights
+    adaptive = [(m, f"{n}_adaptive") for m, n, e in zip(methods, names, emb) if not e and hasattr(m, "bhat")]
+    afuncs = [generate_adaptive_function(m, n) for m, n in adaptive]
     return "\n".join([
         f"#ifndef {guard}",
         f"#define {guard}",
@@ -303,9 +428,22 @@ def generate_header(methods, names=None, embedded=False, guard="RK_GENERATED_H")
         "FP const* const __restrict__ v, FP* const __restrict__ ch);",
         "",
         "\n".join(funcs),
-        "// X-macro over every function above: #define X(f) ... then RK_GENERATED_METHODS(X)",
+        "// X-macro over every fixed-step function above: #define X(f) ... then RK_GENERATED_METHODS(X)",
         "#define RK_GENERATED_METHODS(X) \\",
         "\n".join(f"    X({n}) \\" for n in names),
+        "",
+        "",
+        "// ---- error-controlled step attempts (embedded pairs) ----",
+        "",
+        "template <class FP>",
+        "inline FP step_error(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, "
+        "FP const* const __restrict__ v, FP const* const __restrict__ xn, FP const* const __restrict__ vn, "
+        "FP const* const __restrict__ ex, FP const* const __restrict__ ev);",
+        "",
+        "\n".join(afuncs),
+        "// X-macro over the error-controlled functions: X(f, q) with q the order of the error estimate",
+        "#define RK_ADAPTIVE_METHODS(X) \\",
+        "\n".join(f"    X({n}, {m.embedded_method.order()}) \\" for m, n in adaptive),
         "",
         "",
         f"#endif // {guard}",
@@ -482,7 +620,7 @@ def main(argv=None) -> int:
     ap.add_argument("--name", action="append",
                     help="C++ function name (repeat once per method; default RK_<method>)")
     ap.add_argument("--embedded", action="store_true",
-                    help="use the embedded weights bhat instead of b (DP5 --embedded == current RK6)")
+                    help="use the embedded weights bhat instead of b (DP5 --embedded == the old RK6)")
     ap.add_argument("-o", "--output", help="write a header here (default: stdout)")
     ap.add_argument("--list", action="store_true", help="list explicit nodepy methods and exit")
     ap.add_argument("--all", action="store_true",

@@ -5,8 +5,8 @@
 // bisection with the fp64 reference.  That is where the photon-ring cascade is, where rays are
 // most sensitive to error, and where fp32 falls apart first.  Every frame is traced by every
 // requested (precision, method, errormax) and compared with the reference, fp64 --ref at
-// --ref-errormax, pixel by pixel, using ray_outcome_T (tests/bench_common.h), which steps
-// exactly like ray_step_T but also tells captured rays from escaped ones.
+// --ref-errormax, pixel by pixel, using ray_outcome_T (tests/bench_common.h), which runs the
+// same trace_ray() as ray_step_T but also tells captured rays from escaped ones.
 //
 // Zoom uses main's own mechanism: a virtual screen of kepernyoSZELES x kepernyoMAGAS pixels
 // (chosen here so the deepest frame still has 16 virtual pixels per output pixel) and a window
@@ -22,12 +22,14 @@
 //   steps       mean integration steps per ray
 //   seconds     wall time of the frame (kernel + copy-out), median of --reps
 //
-// Build & run (in OpenACC_cli/):  make bench_zoom && ./bench_zoom --methods RK_BS3,RK6 ...
+// Build & run (in OpenACC_cli/):  make bench_zoom && ./bench_zoom --methods RK_BS3,RK_CK5 ...
 // Options: everything main accepts that describes the scene (--a, --rs, --r0, --theta0, ...), plus
 //   --methods A,B,..|all   --errormax e1,e2,..   --prec f32,f64   --frames N   --max-zoom Z
 //   --width W (height W/2)   --cx C   --edge-index K   --ref M   --ref-errormax E
 //   --reps N   --csv FILE   --ref-cache DIR (reuse reference frames between runs)
 //   --max-steps N (step limit for the tested traces instead of step_budget(); to measure step needs)
+//   --dump DIR (write every tested frame to DIR/<prec>_<method>_<errormax>_<frame>.bin: per pixel
+//              (column-major) four doubles outcome, a, b, steps)
 
 #include <algorithm>
 #include <chrono>
@@ -67,6 +69,7 @@ struct Opts
     std::string csv;
     std::string ref_cache;
     int64_t max_steps = 0;   // 0: production step_budget()
+    std::string dump;
 };
 
 std::vector<std::string> split(char const* s)
@@ -101,7 +104,7 @@ std::vector<double> trace(Params const& p, outcome_kernel_fn<FP> k, double error
                           Window const& w, double* seconds, int reps, int64_t max_steps = 0)
 {
     FP const x[D] = {FP(p.t_0), FP(p.r_0), FP(p.theta_0), FP(p.phi_0)};
-    FP const Omega[D] = {0, FP(asin(1.0) * 2), 0, 0};
+    FP const Omega[D - 1] = {0, FP(asin(1.0) * 2), 0};
     std::vector<FP> out(4 * W * H);
     std::vector<double> t;
     for (int r = 0; r < std::max(reps, 1); ++r)
@@ -137,7 +140,7 @@ uint64_t find_edge(Params const& p, Opts const& o, uint64_t SZ, uint64_t MG, uin
     {
         uint64_t j = std::min<uint64_t>(MG - 1, uint64_t(double(MG) * s / samples));
         rows.push_back(j);
-        cap.push_back(ray_code(p, o, SZ, MG, ic, j) == BENCH_CAPTURED);
+        cap.push_back(ray_code(p, o, SZ, MG, ic, j) == RAY_CAPTURED);
     }
     int found = -1;
     for (int s = 0; s < samples; ++s)
@@ -148,7 +151,7 @@ uint64_t find_edge(Params const& p, Opts const& o, uint64_t SZ, uint64_t MG, uin
             while (hi - lo > 1)
             {
                 uint64_t mid = lo + (hi - lo) / 2;
-                if ((ray_code(p, o, SZ, MG, ic, mid) == BENCH_CAPTURED) == cap_lo) lo = mid;
+                if ((ray_code(p, o, SZ, MG, ic, mid) == RAY_CAPTURED) == cap_lo) lo = mid;
                 else hi = mid;
             }
             return lo;
@@ -183,19 +186,19 @@ Score compare(std::vector<double> const& a, std::vector<double> const& ref)
     {
         int const ca = int(a[4 * i]), cr = int(ref[4 * i]);
         steps[i] = a[4 * i + 3];
-        if (ca == BENCH_CAPTURED) mc = std::max(mc, steps[i]);
-        if (ca == BENCH_ESCAPED) me = std::max(me, steps[i]);
-        if (ca == BENCH_DISK_A || ca == BENCH_DISK_B) md = std::max(md, steps[i]);
+        if (ca == RAY_CAPTURED) mc = std::max(mc, steps[i]);
+        if (ca == RAY_ESCAPED) me = std::max(me, steps[i]);
+        if (ca == RAY_DISK_A || ca == RAY_DISK_B) md = std::max(md, steps[i]);
         same += ca == cr;
-        nf += ca == BENCH_NONFINITE;
-        to += ca == BENCH_TIMEOUT;
+        nf += ca == RAY_NONFINITE;
+        to += ca == RAY_TIMEOUT;
         st += a[4 * i + 3];
-        if (ca == cr && (ca == BENCH_DISK_A || ca == BENCH_DISK_B))
+        if (ca == cr && (ca == RAY_DISK_A || ca == RAY_DISK_B))
         {
             ++nd;
             de += std::fabs(a[4 * i + 1] - ref[4 * i + 1]) / ref[4 * i + 1];
         }
-        else if (ca == cr && ca == BENCH_ESCAPED)
+        else if (ca == cr && ca == RAY_ESCAPED)
         {
             ++ns;
             double const t1 = a[4 * i + 1], p1 = a[4 * i + 2], t2 = ref[4 * i + 1], p2 = ref[4 * i + 2];
@@ -240,6 +243,7 @@ int main(int argc, char* argv[])
         else if (!std::strcmp(a, "--csv")) o.csv = v;
         else if (!std::strcmp(a, "--ref-cache")) o.ref_cache = v;
         else if (!std::strcmp(a, "--max-steps")) o.max_steps = std::atoll(v);
+        else if (!std::strcmp(a, "--dump")) o.dump = v;
         else used = false;
         if (used) ++i;
     }
@@ -299,7 +303,7 @@ int main(int argc, char* argv[])
         double t;
         ref[f] = trace<double>(p, find<double>(o.ref).outcome, o.ref_errormax, W, H, wins[f], &t, 1);
         size_t ref_to = 0;
-        for (size_t i = 0; i < W * H; ++i) ref_to += int(ref[f][4 * i]) == BENCH_TIMEOUT;
+        for (size_t i = 0; i < W * H; ++i) ref_to += int(ref[f][4 * i]) == RAY_TIMEOUT;
         if (ref_to) std::fprintf(stderr, "  warning: %zu reference rays ran out of steps\n", ref_to);
         std::fprintf(stderr, "  reference frame %zu/%zu, zoom %.3g: %.2f s\n", f + 1, wins.size(), wins[f].zoom, t);
         if (!file.empty())
@@ -331,6 +335,16 @@ int main(int argc, char* argv[])
                     {
                         if (f == 0) warm_up<double>(p, find<double>(name).outcome, wins[0]);
                         img = trace<double>(p, find<double>(name).outcome, em, W, H, wins[f], &t, o.reps, o.max_steps);
+                    }
+                    if (!o.dump.empty())
+                    {
+                        char fn[512];
+                        std::snprintf(fn, sizeof fn, "%s/f%d_%s_%g_%zu.bin", o.dump.c_str(), prec, name.c_str(), em, f);
+                        if (FILE* fh = std::fopen(fn, "wb"))
+                        {
+                            std::fwrite(img.data(), sizeof(double), img.size(), fh);
+                            std::fclose(fh);
+                        }
                     }
                     Score const s = compare(img, ref[f]);
                     total += t;
