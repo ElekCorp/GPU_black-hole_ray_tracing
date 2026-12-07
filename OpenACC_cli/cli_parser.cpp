@@ -46,11 +46,15 @@ void parse_args(int argc, char* argv[], Params& p)
 
         if (arg == "--double") p.prec = Precession::Double;
         if (arg == "--float")  p.prec = Precession::Float;
+        if (arg == "--hamiltonian") p.hamiltonian = true;
+        if (arg == "--christoffel") p.hamiltonian = false;
     }
 
     if (!(p.errormax > 0))
     {
-        p.errormax = p.prec == Precession::Double ? ERRORMAX_DEFAULT_F64 : ERRORMAX_DEFAULT_F32;
+        bool const dbl = p.prec == Precession::Double;
+        p.errormax = p.hamiltonian ? (dbl ? ERRORMAX_DEFAULT_HAM_F64 : ERRORMAX_DEFAULT_HAM_F32)
+                                   : (dbl ? ERRORMAX_DEFAULT_F64 : ERRORMAX_DEFAULT_F32);
     }
 
     if(p.iveg == 0)

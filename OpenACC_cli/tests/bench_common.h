@@ -21,7 +21,7 @@ using kernel_fn = void (*)(FP* const, uint64_t const, uint64_t const, FP const* 
 
 // Every benchmarked method, in report order (rk_generated.h): the fixed-weight ones, then the
 // error-controlled ones.  M(f) is called once per method; MQ(f, q) must be defined as M(f).
-#define BENCH_METHODS(M, MQ) RK_GENERATED_METHODS(M) RK_ADAPTIVE_METHODS(MQ)
+#define BENCH_METHODS(M, MQ) RK_GENERATED_METHODS(M) RK_ADAPTIVE_METHODS(MQ) RK_HAMILTONIAN_METHODS(MQ)
 
 // Outcome-recording kernel, for bench_zoom.cpp.
 //

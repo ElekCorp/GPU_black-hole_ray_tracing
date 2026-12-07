@@ -56,11 +56,13 @@ ROOT = Path(__file__).resolve().parent.parent
 FORM = ROOT / "tools" / "form" / "form"
 CUDA_RAY = ROOT / "OpenACC_cli" / "cuda_ray.h"
 OUT_H = ROOT / "OpenACC_cli" / "tests" / "christoffel_variants.h"
+OUT_HAM = ROOT / "OpenACC_cli" / "tests" / "hamiltonian_variants.h"
 
 r, s, c, a, Q, rs, S, Dl = sp.symbols("r s c a Q rs S D")
 iS, iD, i_s, i_r = sp.symbols("iS iD isn ir")
 v = sp.symbols("v0 v1 v2 v3")
-ATOMS_ORDER = [r, s, c, a, Q, rs, S, Dl, iS, iD, i_s, i_r, *v]
+pm = sp.symbols("p0 p1 p2 p3")   # covariant momentum (Hamiltonian form)
+ATOMS_ORDER = [r, s, c, a, Q, rs, S, Dl, iS, iD, i_s, i_r, *v, *pm]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -92,6 +94,22 @@ def derive(a_):
         return 0
 
     dg = [[[d(g[l, m], k) for m in range(4)] for l in range(4)] for k in range(4)]
+    # Hamiltonian form, H = 1/2 g^ab p_a p_b:  x'^i = g^il p_l,  p'_k = -1/2 d_k g^ab p_a p_b
+    # (k = r, theta; p_t and p_phi are conserved).  Hgi: the inverse metric entries and their
+    # r and theta derivatives, the two-stage form's first stage.
+    GI = [(0, 0), (0, 3), (3, 3), (1, 1), (2, 2)]
+    Hgi = {}
+    for i_, j_ in GI:
+        Hgi[f"G{i_}{j_}"] = gi[i_, j_]
+    for k_, kn in ((1, "r"), (2, "q")):
+        for i_, j_ in GI:
+            Hgi[f"dG{i_}{j_}{kn}"] = d(gi[i_, j_], k_)
+    Hgi = {k_: sp.expand(e) for k_, e in Hgi.items()}
+    H = [sum(gi[i_, l_] * pm[l_] for l_ in range(4)) for i_ in range(4)]
+    for kn in ("r", "q"):
+        H.append(-sp.Rational(1, 2) * sum((1 if i_ == j_ else 2) * Hgi[f"dG{i_}{j_}{kn}"] * pm[i_] * pm[j_] for i_, j_ in GI))
+    H = [sp.expand(e) for e in H]
+    derive.g = g
     # first-kind contraction L_l = sum_jk (d_j g_lk - 1/2 d_l g_jk) v^j v^k, so ch^i = -g^il L_l
     L = []
     for l in range(4):
@@ -103,7 +121,11 @@ def derive(a_):
     if a_ == 0:   # Sigma = r^2: substitute, so its powers cancel against r (1/r becomes an atom)
         L = [sp.expand(e.subs(S, r**2)) for e in L]
         gi = gi.subs(S, r**2)
-        dg = [[[e.subs(S, r**2) for e in row] for row in mat] for mat in dg]
+        dg = [[[sp.sympify(e).subs(S, r**2) for e in row] for row in mat] for mat in dg]
+        H = [sp.expand(e.subs(S, r**2)) for e in H]
+        Hgi = {k_: sp.expand(e.subs(S, r**2)) for k_, e in Hgi.items()}
+    derive.H = H
+    derive.Hgi = Hgi
     derive.L = L
     derive.gi = gi
     out = []
@@ -180,7 +202,8 @@ def make_basis(chs, a_, basis, trig):
 # ---------------------------------------------------------------------------------------------
 
 CNAME = {r: "x[1]", s: "sn", c: "cs", a: "a", Q: "Q", rs: "rs", S: "Sg", Dl: "Dl", iS: "iSg", iD: "iDl", i_s: "isn", i_r: "ir",
-         v[0]: "v[0]", v[1]: "v[1]", v[2]: "v[2]", v[3]: "v[3]"}
+         v[0]: "v[0]", v[1]: "v[1]", v[2]: "v[2]", v[3]: "v[3]",
+         pm[0]: "p[0]", pm[1]: "p[1]", pm[2]: "p[2]", pm[3]: "p[3]"}
 
 
 def fix_c(code):
@@ -197,6 +220,7 @@ def opt_sympy(exprs, use_symengine=False, prefix="w", extra=None):
         import symengine as se
         repl, red = se.cse([se.sympify(e) for e in exprs])
         loc = {str(k_): k_ for k_ in ATOMS_ORDER + list(sp.symbols("L0 L1 L2 L3"))}
+        loc.update({str(k_): k_ for k_ in (extra or {})})
         loc.update({str(k): sp.Symbol(str(k)) for k, _ in repl})
         repl = [(sp.sympify(str(k), locals=loc), sp.sympify(str(x), locals=loc)) for k, x in repl]
         red = [sp.sympify(str(x), locals=loc) for x in red]
@@ -215,16 +239,19 @@ def opt_sympy(exprs, use_symengine=False, prefix="w", extra=None):
 
 
 FORM_SYM = {r: "xr", s: "xs", c: "xc", a: "xa", Q: "xQ", rs: "xrs", S: "xS", Dl: "xD", iS: "xiS", iD: "xiD",
-            i_s: "xis", i_r: "xir", v[0]: "xv0", v[1]: "xv1", v[2]: "xv2", v[3]: "xv3"}
+            i_s: "xis", i_r: "xir", v[0]: "xv0", v[1]: "xv1", v[2]: "xv2", v[3]: "xv3",
+            pm[0]: "xp0", pm[1]: "xp1", pm[2]: "xp2", pm[3]: "xp3"}
 
 
 def opt_form(exprs, level):
     """level: 'O1', 'O2', or 'O3' plus FORM options, e.g. 'O3,mctsconstant=0.5,mctsnumexpand=3000'."""
     syms = list(FORM_SYM.values())
+    nT = len(exprs)
+    Ts = ",".join(f"T{i}" for i in range(nT))
     body = " + ".join(f"T{i}*({str(e.xreplace({k: sp.Symbol(nm) for k, nm in FORM_SYM.items()})).replace('**', '^')})"
                       for i, e in enumerate(exprs))
-    prog = (f"Symbols {','.join(syms)},T0,T1,T2,T3;\nExtraSymbols,array,w;\nLocal F = {body};\n"
-            f"Bracket T0,T1,T2,T3;\nFormat {level};\nFormat C;\n.sort\n#optimize F\n#write <out.c> \"%O\"\n"
+    prog = (f"Symbols {','.join(syms)},{Ts};\nExtraSymbols,array,w;\nLocal F = {body};\n"
+            f"Bracket {Ts};\nFormat {level};\nFormat C;\n.sort\n#optimize F\n#write <out.c> \"%O\"\n"
             f"#write <out.c> \"F = %E;\", F\n.end\n")
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "ch.frm"
@@ -253,12 +280,34 @@ def opt_form(exprs, level):
         elif lhs.startswith("w["):
             lines.append((tr(lhs), tr(rhs)))
     # final: + T0*w1 + T1*(...) ... ; split per T
-    outs = ["0"] * 4
-    parts = re.split(r"(?=[+-]T\d\*)", final)
-    for p_ in parts:
-        m = re.match(r"([+-]?)T(\d)\*(.*)$", p_)
-        if m:
-            outs[int(m.group(2))] = tr(("-" if m.group(1) == "-" else "") + "(" + m.group(3) + ")")
+    # final: a sum of terms, each with exactly one tag T<k> as a factor (T0*w1, -iS*T4, T2*(...));
+    # split at top-level + and -, and collect each term without its tag into output k
+    terms, depth, cur = [], 0, ""
+    for ch_ in final:
+        if ch_ in "+-" and depth == 0 and cur and cur[-1] not in "*/(^":
+            terms.append(cur)
+            cur = ""
+        depth += ch_ == "("
+        depth -= ch_ == ")"
+        cur += ch_
+    if cur:
+        terms.append(cur)
+    acc = [[] for _ in range(nT)]
+    for t in terms:
+        m = re.search(r"(?:^|(?<=[*+-]))T(\d+)(?:\*|$)", t)
+        if not m:
+            raise RuntimeError(f"FORM output term without a tag: {t}")
+        k = int(m.group(1))
+        rest = (t[:m.start()] + t[m.end():]).strip("*")
+        rest = re.sub(r"\*\*", "*", rest)
+        if rest in ("", "+"):
+            rest = "+1"
+        elif rest == "-":
+            rest = "-1"
+        elif rest.endswith("*"):
+            rest = rest[:-1]
+        acc[k].append(rest if rest[0] in "+-" else "+" + rest)
+    outs = [tr("(" + "".join(a_).lstrip("+") + ")") if a_ else "0" for a_ in acc]
     return lines, outs
 
 
@@ -266,7 +315,7 @@ def opt_form(exprs, level):
 # C++ emission
 # ---------------------------------------------------------------------------------------------
 
-def body_cpp(lines, outs, indent="        ", static=False):
+def body_cpp(lines, outs, indent="        ", static=False, out_names=None, tail=()):
     text = " ".join(rhs for _, rhs in lines) + " " + " ".join(outs)
     used = lambda nm: re.search(r"\b" + nm + r"\b", text) is not None
     pre = ([] if static else ["FP const a = hole.a;"]) + ["FP const Q = hole.Q;", "FP const rs = hole.rs;"]
@@ -296,7 +345,9 @@ def body_cpp(lines, outs, indent="        ", static=False):
     if wnames:
         out.append(indent + "FP " + ", ".join(wnames) + ";")
     out += [f"{indent}{lhs} = {rhs};" for lhs, rhs in lines]
-    out += [f"{indent}ch[{i}] = {o};" for i, o in enumerate(outs)]
+    out_names = out_names or [f"ch[{i}]" for i in range(len(outs))]
+    out += [f"{indent}{nm} = {o};" for nm, o in zip(out_names, outs)]
+    out += [f"{indent}{t}" for t in tail]
     return "\n".join(out)
 
 
@@ -371,15 +422,49 @@ def reference(states, chs_general):
     return out
 
 
-def write_states(d, states, refs):
+def ham_states(states):
+    """The same states with v replaced by p_a = g_ab v^b (40 digits, then rounded to float32)."""
+    mpmath.mp.dps = 40
+    g = derive(a) and derive.g
+    gf = {(i_, j_): sp.lambdify([r, s, c, a, Q, rs, S, Dl], g[i_, j_], modules="mpmath")
+          for i_ in range(4) for j_ in range(4) if g[i_, j_] != 0}
+    out = []
+    for cfg, av, Qv, rsv, xx, vv in states:
+        R, th = mpmath.mpf(xx[1]), mpmath.mpf(xx[2])
+        A, QQ, RR = mpmath.mpf(av), mpmath.mpf(Qv), mpmath.mpf(rsv)
+        sv, cv = mpmath.sin(th), mpmath.cos(th)
+        args = [R, sv, cv, A, QQ, RR, R * R + A * A * cv * cv, R * R - RR * R + A * A + QQ * QQ]
+        pp = [f32(float(sum(gf[(i_, j_)](*args) * mpmath.mpf(vv[j_]) for j_ in range(4) if (i_, j_) in gf)))
+              for i_ in range(4)]
+        out.append((cfg, av, Qv, rsv, xx, pp))
+    return out
+
+
+def ham_reference(hstates):
+    """[kx0..3, kp0..3] at 40 digits (kp0 = kp3 = 0)."""
+    mpmath.mp.dps = 40
+    derive(a)
+    fns = [sp.lambdify([r, s, c, a, Q, rs, S, Dl, *pm], e, modules="mpmath") for e in derive.H]
+    out = []
+    for cfg, av, Qv, rsv, xx, pp in hstates:
+        R, th = mpmath.mpf(xx[1]), mpmath.mpf(xx[2])
+        A, QQ, RR = mpmath.mpf(av), mpmath.mpf(Qv), mpmath.mpf(rsv)
+        sv, cv = mpmath.sin(th), mpmath.cos(th)
+        args = [R, sv, cv, A, QQ, RR, R * R + A * A * cv * cv, R * R - RR * R + A * A + QQ * QQ] + [mpmath.mpf(x) for x in pp]
+        k_ = [float(f(*args)) for f in fns]
+        out.append(k_[:4] + [0.0, k_[4], k_[5], 0.0])
+    return out
+
+
+def write_states(d, states, refs, prefix=""):
     d.mkdir(parents=True, exist_ok=True)
-    with open(d / "states.bin", "wb") as fh:
+    with open(d / f"{prefix}states.bin", "wb") as fh:
         fh.write(struct.pack("<q", len(states)))
         for cfg, av, Qv, rsv, xx, vv in states:
             fh.write(struct.pack("<i11f", cfg, av, Qv, rsv, *xx, *vv))
-    with open(d / "ref.bin", "wb") as fh:
+    with open(d / f"{prefix}ref.bin", "wb") as fh:
         for rf in refs:
-            fh.write(struct.pack("<4d", *rf))
+            fh.write(struct.pack(f"<{len(rf)}d", *rf))
     with open(d / "configs.txt", "w") as fh:
         for av, Qv in CONFIGS:
             fh.write(f"{av} {Qv} {RS}\n")
@@ -430,7 +515,43 @@ def build_variant(chs, a_, basis, trig, opt):
     return lines + l2, o2
 
 
-def install(name):
+HAM_OUT = ["kx[0]", "kx[1]", "kx[2]", "kx[3]", "kp[1]", "kp[2]"]
+HAM_TAIL = ("kp[0] = FP(0);   // p_t and p_phi are conserved", "kp[3] = FP(0);")
+
+
+def optimize(ex, opt):
+    if opt == "sympy":
+        return opt_sympy(ex)
+    if opt == "symengine":
+        return opt_sympy(ex, use_symengine=True)
+    return opt_form(ex, FORM_LEVELS[opt])
+
+
+def build_ham_variant(a_, basis, trig, opt):
+    """Hamiltonian right-hand side (kx[0..3], kp[1], kp[2]).  basis 'SD'/'SDx': all six outputs
+    optimized together.  'GSD'/'GSDx': two stages, the inverse metric entries and their r and
+    theta derivatives (derive.Hgi) optimized, then contracted with p."""
+    derive(a_)
+    if not basis.startswith("G"):
+        return optimize(make_basis(derive.H, a_, basis, trig), opt)
+    items = [(k_, e) for k_, e in derive.Hgi.items() if e != 0]
+    lines, outs = optimize(make_basis([e for _, e in items], a_, basis[1:], trig), opt)
+    lines = lines + [(k_, o) for (k_, _), o in zip(items, outs)]
+    G = {k_: sp.Symbol(k_) for k_, _ in items}
+    gg = lambda nm: G.get(nm, 0)
+    GI = [(0, 0), (0, 3), (3, 3), (1, 1), (2, 2)]
+    gfull = lambda i_, j_: gg(f"G{min(i_, j_)}{max(i_, j_)}")
+    ex2 = [sp.expand(sum(gfull(i_, l_) * pm[l_] for l_ in range(4))) for i_ in range(4)]
+    for kn in ("r", "q"):
+        ex2.append(sp.expand(-sp.Rational(1, 2) * sum((1 if i_ == j_ else 2) * gg(f"dG{i_}{j_}{kn}") * pm[i_] * pm[j_]
+                                                       for i_, j_ in GI)))
+    l2, o2 = opt_sympy(ex2, prefix="u", extra=G)
+    return lines + l2, o2
+
+
+def install(name, ham=False):
+    if ham:
+        return install_ham(name)
     """Replace christoffel()'s body in cuda_ray.h with CH_<name>::eval from christoffel_variants.h."""
     hdr = OUT_H.read_text()
     i = hdr.index(f"struct CH_{name}\n")
@@ -453,6 +574,30 @@ def install(name):
     print(f"installed {name} into {CUDA_RAY}", file=sys.stderr)
 
 
+def install_ham(name):
+    """Replace hamiltonian()'s body in cuda_ray.h with HM_<name>::eval from hamiltonian_variants.h."""
+    hdr = OUT_HAM.read_text()
+    i = hdr.index(f"struct HM_{name}\n")
+    j = hdr.index("    {\n", hdr.index("static inline void eval(", i)) + len("    {\n")
+    k = hdr.index("\n    }\n};", j)
+    body = hdr[j:k]
+    body = body.replace("        FP* const kx = out;\n        FP* const kp = out + D;\n", "", 1)
+    body = textwrap.indent(textwrap.dedent(body), "    ")
+    src = CUDA_RAY.read_text()
+    a_ = src.index("template <class FP>\ninline void hamiltonian(")
+    b_ = src.index("{", src.index("inline void hamiltonian(", a_))
+    e_ = src.index("\n}\n", b_)
+    note = (f"// Generated: tools/gen_christoffel.py --hamiltonian variant {name} (chosen by\n"
+            f"// bench_hamiltonian; see tools/gen_christoffel.py).\n")
+    marker = "// Generated: tools/gen_christoffel.py --hamiltonian variant"
+    pre = src[:a_]
+    if marker in pre[-400:]:
+        pre = pre[:pre.rindex(marker)]
+    src = pre + note + src[a_:b_ + 1] + "\n" + body + src[e_:]
+    CUDA_RAY.write_text(src)
+    print(f"installed {name} into hamiltonian() in {CUDA_RAY}", file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--states", default=None, help="write test states + reference to this directory")
@@ -461,10 +606,15 @@ def main():
     ap.add_argument("--only", default=None, help="comma-separated variant names")
     ap.add_argument("--emit", default=None, help="print one variant's C++ body and exit")
     ap.add_argument("--install", default=None, help="copy variant NAME from christoffel_variants.h into cuda_ray.h")
+    ap.add_argument("--hamiltonian", action="store_true",
+                    help="the Hamiltonian right-hand side hamiltonian() instead of christoffel(): variants to "
+                         "tests/hamiltonian_variants.h, states to ham_states.bin / ham_ref.bin, --install into hamiltonian()")
     args = ap.parse_args()
     if args.install:
-        install(args.install)
+        install(args.install, ham=args.hamiltonian)
         return
+    if args.hamiltonian:
+        return main_ham(args)
 
     t0 = time.time()
     gen = derive(a)
@@ -515,14 +665,14 @@ def main():
            "// Each struct CH_<name> has eval(hole, x, v, ch) = dv/dlambda, like christoffel() in cuda_ray.h.",
            "// <name>_a0 variants call a separate a = 0 body when hole.a == 0 (uniform over the frame).",
            "#pragma once", '#include "../cuda_ray.h"', "",
-           "struct CH_current", "{", "    template <class FP>",
+           "struct CH_current", "{", "    static constexpr int NOUT = 4;", "    template <class FP>",
            "    static inline void eval(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, "
            "FP const* const __restrict__ v, FP* const __restrict__ ch)", "    {", cur, "    }", "};", ""]
     names = ["current"]
     table = ["//   current: the christoffel() in cuda_ray.h"]
     if variants:   # current + the a = 0 body with the fewest ops
         best0 = min(variants, key=lambda t: sum(t[4]))
-        hdr += ["struct CH_current_a0", "{", "    template <class FP>",
+        hdr += ["struct CH_current_a0", "{", "    static constexpr int NOUT = 4;", "    template <class FP>",
                 "    static inline void eval(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, "
                 "FP const* const __restrict__ v, FP* const __restrict__ ch)", "    {",
                 "        if (hole.a == FP(0))", "        {", textwrap.indent(best0[2], "    "), "            return;", "        }",
@@ -533,7 +683,7 @@ def main():
         for disp in ("", "_a0"):
             nm = name + disp
             names.append(nm)
-            hdr += [f"struct CH_{nm}", "{", "    template <class FP>",
+            hdr += [f"struct CH_{nm}", "{", "    static constexpr int NOUT = 4;", "    template <class FP>",
                     "    static inline void eval(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, "
                     "FP const* const __restrict__ v, FP* const __restrict__ ch)", "    {"]
             if disp:
@@ -541,9 +691,67 @@ def main():
             hdr += [bg, "    }", "};", ""]
         table.append(f"//   {name}: general mul/add/div {ops}, a=0 {ops0}")
     hdr += ["// Op counts (rough, from the C text):"] + table + [""]
-    hdr += ["#define CHRISTOFFEL_VARIANTS(X) \\"] + [f"    X({nm}) \\" for nm in names] + [""]
+    hdr += ["#define BENCH_VARIANTS(X) \\"] + [f"    X(CH_{nm}) \\" for nm in names] + [""]
     OUT_H.write_text("\n".join(hdr))
     print(f"{len(names)} variants -> {OUT_H}", file=sys.stderr)
+
+
+def main_ham(args):
+    t0 = time.time()
+    derive(a)
+    gen = derive.H
+    derive(sp.Integer(0))
+    stat = derive.H
+    print(f"derived in {time.time() - t0:.1f} s; terms per output (kx0..3, kp_r, kp_theta): general "
+          f"{[len(sp.Add.make_args(e)) for e in gen]}, a=0 {[len(sp.Add.make_args(e)) for e in stat]}",
+          file=sys.stderr)
+    if args.states:
+        st = ham_states(make_states(args.nstates))
+        t1 = time.time()
+        write_states(Path(args.states), st, ham_reference(st), prefix="ham_")
+        print(f"{len(st)} Hamiltonian states + reference in {time.time() - t1:.1f} s -> {args.states}", file=sys.stderr)
+
+    bases = [(p_ + b, t) for p_ in ("G", "") for b in ("SD", "SDx") for t in ("none", "c2", "s2")]
+    opts = ["sympy", "symengine", "O1", "O2", "O3", "O3e", "O3c01", "O3c5", "O3g", "O3x", "O3x03"]
+    if args.quick:
+        bases = [("GSD", "c2"), ("SD", "c2")]
+        opts = ["sympy", "O3", "O3e"]
+    plan = [(f"H_{b}_{t}_{o}", b, t, o) for b, t in bases for o in opts]
+    if args.only:
+        want = set(args.only.split(","))
+        plan = [p_ for p_ in plan if p_[0] in want]
+
+    hdr = ["// Generated by tools/gen_christoffel.py --hamiltonian: hamiltonian() variants for",
+           "// bench_hamiltonian (tests/bench_christoffel.cpp built with -DVARIANTS_H=hamiltonian_variants.h).",
+           "// Each struct HM_<name> has eval(hole, x, p, out): out[0..3] = dx/dlambda = g^-1 p,",
+           "// out[4..7] = dp/dlambda = -1/2 dg^-1/dx p p.  <name>_a0: separate a = 0 body.",
+           "#pragma once", '#include "../cuda_ray.h"', ""]
+    names = []
+    sig = ("    static inline void eval(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, "
+           "FP const* const __restrict__ p, FP* const __restrict__ out)")
+    for name, b, t, o in plan:
+        t1 = time.time()
+        try:
+            lg, og = build_ham_variant(a, b, t, o)
+            l0, o0 = build_ham_variant(sp.Integer(0), b, t, o)
+        except Exception as e:  # noqa: BLE001
+            print(f"  {name}: FAILED {e}", file=sys.stderr)
+            continue
+        ops, ops0 = count_ops(lg, og), count_ops(l0, o0)
+        print(f"  {name:24s} general mul/add/div {ops}  a=0 {ops0}  ({time.time() - t1:.1f} s)", file=sys.stderr)
+        bg = body_cpp(lg, og, out_names=HAM_OUT, tail=HAM_TAIL)
+        b0 = body_cpp(l0, o0, static=True, out_names=HAM_OUT, tail=HAM_TAIL)
+        for disp in ("", "_a0"):
+            nm = name + disp
+            names.append(nm)
+            hdr += [f"struct HM_{nm}", "{", "    static constexpr int NOUT = 8;", "    template <class FP>", sig, "    {",
+                    "        FP* const kx = out;", "        FP* const kp = out + D;"]
+            if disp:
+                hdr += ["        if (hole.a == FP(0))", "        {", textwrap.indent(b0, "    "), "            return;", "        }"]
+            hdr += [bg, "    }", "};", ""]
+    hdr += ["#define BENCH_VARIANTS(X) \\"] + [f"    X(HM_{nm}) \\" for nm in names] + [""]
+    OUT_HAM.write_text("\n".join(hdr))
+    print(f"{len(names)} variants -> {OUT_HAM}", file=sys.stderr)
 
 
 if __name__ == "__main__":

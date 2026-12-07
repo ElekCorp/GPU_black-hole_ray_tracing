@@ -17,12 +17,14 @@
 
 template <class FP>
 inline FP pown(FP const x, int const n);
+template <class FP>
+inline bool fold_pole(FP* const __restrict__ x, FP* const __restrict__ v, FP* const __restrict__ k);
 
 // ---------------------------------------------------------------------------------------------
 // Geodesic equation
 // ---------------------------------------------------------------------------------------------
 
-// Generated: tools/gen_christoffel.py variant LSD_c2_O3e_a0 (chosen by tests/bench_christoffel.cpp;
+// Generated: tools/gen_christoffel.py variant LSD_none_O3c5_a0 (chosen by tests/bench_christoffel.cpp;
 // regenerate with  gen_christoffel.py && make bench_christoffel && gen_christoffel.py --install NAME).
 template <class FP>
 inline void christoffel(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, FP const* const __restrict__ v, FP* const __restrict__ ch)
@@ -33,50 +35,51 @@ inline void christoffel(kerr_black_hole<FP> const& hole, FP const* const __restr
         FP const rs = hole.rs;
         FP const sn = sin(x[2]);
         FP const cs = cos(x[2]);
-        FP const Sg = x[1] * x[1];
         FP const Dl = x[1] * x[1] - rs * x[1] + Q * Q;
-        FP const iSg = FP(1) / Sg;
         FP const iDl = FP(1) / Dl;
         FP const isn = FP(1) / sn;
-        FP w1, w2, w3, w4, w5, w6, w7, w8, w9, L0, L1, L2, L3;
-        w1 = pown(iSg,2);
-        w2 = w1*pown(x[1],2);
-        w2 = -w2+2*iSg;
-        w2 = w2*pown(sn,2)*pown(x[1],3);
-        w3 = -v[1]*w2;
-        w4 = iSg*pown(x[1],4)*cs*sn;
-        w5 = -v[2]*w4;
-        w3 = w3+w5;
+        FP const ir = FP(1) / x[1];
+        FP w1, w2, w3, w4, w5, w6, w7, L0, L1, L2, L3, u1;
+        w1 = v[1]*x[1];
+        w2 = pown(sn,2);
+        w3 = -w2*w1;
+        w4 = pown(x[1],2);
+        w5 = w4*sn*cs;
+        w6 = -v[2]*w5;
+        w3 = w3+w6;
         w3 = 2*v[3]*w3;
-        w5 = pown(v[3],2);
-        w4 = w5*w4;
-        w6 = 2*x[1];
-        w7 = -v[2]*v[1]*w6;
-        w4 = w7+w4;
-        w7 = rs*iSg;
-        w1 = w1*Dl;
-        w1 = w1-iSg;
-        w8 = x[1]*w1;
-        w8 = w8+FP(1.0/2.0)*w7;
-        w8 = w8*pown(v[0],2);
-        w2 = w5*w2;
-        w5 = x[1]-FP(1.0/2.0)*rs;
-        w5 = iDl*Sg*w5;
-        w5 = -x[1]+w5;
-        w5 = iDl*w5*pown(v[1],2);
-        w9 = x[1]*pown(v[2],2);
-        w2 = w2+w9+w5+w8;
-        w1 = -w1*w6;
-        w1 = w1-w7;
-        w1 = v[0]*v[1]*w1;
-        L0 = (w1);
+        w6 = pown(v[3],2);
+        w5 = w6*w5;
+        w1 = v[2]*w1;
+        w1 = -2*w1+w5;
+        w2 = w2*w6;
+        w5 = pown(v[2],2);
+        w2 = w2+w5;
+        w2 = x[1]*w2;
+        w5 = FP(1.0/2.0)*rs;
+        w6 = ir*Dl;
+        w7 = w5+w6;
+        w7 = ir*w7;
+        w7 = -1+w7;
+        w7 = ir*w7*pown(v[0],2);
+        w5 = -w5+x[1];
+        w4 = iDl*w5*w4;
+        w4 = -x[1]+w4;
+        w4 = iDl*w4*pown(v[1],2);
+        w2 = w7+w4+w2;
+        w4 = -rs-2*w6;
+        w4 = ir*w4;
+        w4 = 2+w4;
+        w4 = v[1]*v[0]*ir*w4;
+        L0 = (w4);
         L1 = (w2);
-        L2 = (w4);
+        L2 = (w1);
         L3 = (w3);
-        ch[0] = -L0*iDl*iSg*pown(x[1], 4);
-        ch[1] = Dl*L1*iSg;
-        ch[2] = L2*iSg;
-        ch[3] = L3*iSg*pown(isn, 2);
+        u1 = pown(ir, 2);
+        ch[0] = -L0*iDl*pown(x[1], 2);
+        ch[1] = Dl*L1*u1;
+        ch[2] = L2*u1;
+        ch[3] = L3*pown(isn, 2)*u1;
         return;
     }
     FP const a = hole.a;
@@ -89,115 +92,125 @@ inline void christoffel(kerr_black_hole<FP> const& hole, FP const* const __restr
     FP const iSg = FP(1) / Sg;
     FP const iDl = FP(1) / Dl;
     FP const isn = FP(1) / sn;
-    FP w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16, w17, w18, L0, L1, L2, L3, u1, u2, u3, u4, u5;
-    w1 = 2*iSg;
-    w2 = pown(sn,2);
-    w3 = w2*iSg;
-    w4 = w1-w3;
-    w4 = w4*w2;
-    w5 = pown(sn,4);
-    w6 = Dl*pown(iSg,2);
-    w7 = w5*w6;
-    w8 = a*iSg;
-    w9 = pown(w8,2);
-    w10 = w9*w2;
-    w4 = w4+w7-w10;
-    w7 = pown(a,2);
-    w4 = w4*w7;
-    w3 = w3-w10;
-    w11 = sn*iSg;
-    w12 = pown(w11,2);
-    w13 = pown(x[1],2);
-    w14 = w12*w13;
-    w3 = -w14+2*w3;
-    w3 = w3*w13;
-    w3 = w3+w4;
-    w4 = 2*x[1];
-    w14 = -w3*w4;
-    w15 = rs*iSg;
-    w5 = w7*w5*w15;
-    w14 = -w5+w14;
-    w14 = v[1]*w14;
-    w16 = pown(sn,3);
-    w9 = w9*w16;
-    w9 = w9+w11;
-    w11 = w6*pown(sn,5);
-    w11 = w11-w9;
-    w11 = w11*w7;
-    w1 = Dl*w1*w16;
-    w1 = w11+w1;
-    w1 = w1*w7;
-    w11 = w13+2*w7;
-    w11 = w13*w9*w11;
-    w1 = w1-w11;
-    w11 = 2*cs;
-    w13 = w11*v[2];
-    w16 = w1*w13;
-    w14 = w14+w16;
-    w14 = v[3]*w14;
-    w16 = rs*x[1]*a;
-    w17 = a*pown(Q,2);
-    w16 = w16-w17;
-    w17 = w9*w16;
-    w18 = w17*w13;
-    w12 = w4*w12*w16;
-    w2 = rs*w2*w8;
-    w2 = w12-w2;
-    w8 = w2*v[1];
-    w8 = w18-w8;
-    w12 = v[0]*w8;
-    w12 = w12+w14;
-    w1 = -v[3]*cs*w1;
-    w11 = -v[0]*w17*w11;
-    w1 = w11+w1;
+    FP w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16, w17, w18, w19, w20, w21, L0, L1, L2, L3, u1, u2, u3, u4, u5;
+    w1 = pown(x[1],2);
+    w2 = pown(iSg,2);
+    w3 = w1*w2;
+    w4 = w3-iSg;
+    w5 = 2*x[1];
+    w4 = w4*w5;
+    w6 = pown(a,2);
+    w7 = w6*w2;
+    w8 = w7*x[1];
+    w4 = w4+w8;
+    w8 = w4*w6;
+    w9 = -w3+2*iSg;
+    w9 = w9*pown(x[1],3);
+    w8 = -w9+w8;
+    w10 = iSg*Dl;
+    w11 = w10-1;
+    w12 = x[1]*iSg;
+    w13 = w11*w12;
+    w14 = iSg*rs;
+    w15 = w14+2*w13;
+    w16 = pown(sn,2);
+    w17 = -w15*w6*w16;
+    w8 = 2*w8+w17;
+    w17 = w16*v[1];
+    w8 = w8*w17;
+    w3 = w7+2*w3;
+    w3 = w3*w6;
+    w7 = pown(x[1],4);
+    w18 = w7*w2;
+    w3 = w3+w18-2*w10;
+    w3 = w3*w6;
+    w10 = w16*w2;
+    w18 = w10*pown(a,4);
+    w19 = w18*Dl;
+    w3 = w3-w19;
+    w3 = w3*w16;
+    w1 = 2*w1;
+    w1 = w1*iSg;
+    w19 = w6*iSg;
+    w1 = w1+w19;
+    w1 = w1*w6;
+    w7 = w7*iSg;
+    w1 = w3+w1+w7;
+    w3 = cs*sn;
+    w7 = 2*v[2];
+    w7 = w7*w3;
+    w20 = -w1*w7;
+    w8 = w8+w20;
+    w8 = v[3]*w8;
+    w12 = w12*rs;
+    w20 = pown(Q,2);
+    w21 = w20*iSg;
+    w12 = w12-w21;
+    w12 = w12*a;
+    w21 = x[1]*rs;
+    w20 = w20-w21;
+    w2 = w2*w20;
+    w20 = w16*w2*pown(a,3);
+    w12 = w12-w20;
+    w20 = w12*w7;
+    w2 = w2*w5;
+    w2 = w2+w14;
+    w2 = w2*a;
+    w17 = w17*w2;
+    w17 = w20+w17;
+    w20 = v[0]*w17;
+    w8 = w20+w8;
+    w12 = v[0]*w12;
     w1 = v[3]*w1;
-    w11 = pown(v[2],2);
-    w14 = pown(v[1],2);
-    w16 = -iDl*w14;
-    w16 = w11+w16;
-    w17 = w7*sn;
-    w16 = w17*w16;
-    w18 = w6*sn;
-    w9 = w18-w9;
-    w7 = w9*w7;
-    w9 = pown(v[0],2);
-    w18 = -w9*w7;
-    w16 = w18+w16;
-    w16 = cs*w16;
-    w18 = 2*v[2];
-    w18 = -v[1]*x[1]*w18;
-    w1 = w1+w18+w16;
-    w3 = x[1]*w3;
-    w3 = FP(1.0/2.0)*w5+w3;
-    w3 = v[3]*w3;
-    w2 = v[0]*w2;
-    w2 = w2+w3;
-    w2 = v[3]*w2;
+    w1 = -2*w12+w1;
+    w1 = v[3]*w1;
+    w11 = w19*w11;
+    w11 = w11-w18;
+    w12 = pown(v[0],2);
+    w18 = -w11*w12;
+    w19 = pown(v[2],2);
+    w20 = pown(v[1],2);
+    w21 = -iDl*w20;
+    w21 = w19+w21;
+    w21 = w6*w21;
+    w1 = w1+w18+w21;
+    w1 = w3*w1;
+    w3 = -v[1]*v[2]*w5;
+    w1 = w3+w1;
     w3 = -FP(1.0/2.0)*rs+x[1];
     w3 = iDl*Sg*w3;
     w3 = -x[1]+w3;
-    w3 = w14*w3;
-    w5 = v[1]*w13*w17;
-    w3 = w5+w3;
+    w3 = w3*w20;
+    w18 = v[1]*w6*w7;
+    w3 = w18+w3;
     w3 = iDl*w3;
-    w5 = iSg+w10-w6;
-    w6 = -x[1]*w5;
-    w6 = FP(1.0/2.0)*w15+w6;
-    w6 = w6*w9;
-    w9 = x[1]*w11;
-    w2 = w2+w6+w9+w3;
-    w3 = v[3]*w8;
-    w4 = w5*w4;
-    w4 = -w15+w4;
-    w4 = v[1]*w4;
-    w5 = w13*w7;
-    w4 = w4+w5;
-    w4 = v[0]*w4;
-    w3 = w4+w3;
+    w13 = w13+FP(1.0/2.0)*w14;
+    w10 = w10*w6;
+    w14 = -x[1]*w10;
+    w14 = w14+w13;
+    w12 = w14*w12;
+    w13 = w13*w16;
+    w4 = w13-w4;
+    w4 = w6*w4;
+    w4 = w9+w4;
+    w4 = v[3]*w4;
+    w2 = -v[0]*w2;
+    w2 = w2+w4;
+    w2 = v[3]*w16*w2;
+    w4 = x[1]*w19;
+    w2 = w2+w12+w4+w3;
+    w3 = w5*w10;
+    w3 = w3-w15;
+    w3 = v[1]*w3;
+    w4 = w11*w7;
+    w3 = w3+w4;
+    w3 = v[0]*w3;
+    w4 = v[3]*w17;
+    w3 = w3+w4;
     L0 = (w3);
     L1 = (w2);
     L2 = (w1);
-    L3 = (w12);
+    L3 = (w8);
     u1 = L0*iDl;
     u2 = L3*iDl;
     u3 = a*rs*x[1];
@@ -207,6 +220,205 @@ inline void christoffel(kerr_black_hole<FP> const& hole, FP const* const __restr
     ch[1] = Dl*L1*iSg;
     ch[2] = L2*iSg;
     ch[3] = iSg*(L3*pown(isn, 2) + a*u1*u4 - u1*u3 - u2*u5);
+}
+
+// The Hamiltonian form of the same geodesics: H = 1/2 g^ab p_a p_b with the covariant momentum p,
+//   kx = dx/dlambda = g^-1 p,   kp = dp/dlambda = -1/2 (d g^-1 / dx) p p
+// (kp[0] = kp[3] = 0: p_t and p_phi are conserved).  Used by the RK_X_adaptive_ham integrators.
+// Generated: tools/gen_christoffel.py --hamiltonian variant H_SD_s2_O3x_a0 (chosen by
+// bench_hamiltonian; see tools/gen_christoffel.py).
+template <class FP>
+inline void hamiltonian(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, FP const* const __restrict__ p, FP* const __restrict__ kx, FP* const __restrict__ kp)
+{
+    if (hole.a == FP(0))
+    {
+        FP const Q = hole.Q;
+        FP const rs = hole.rs;
+        FP const sn = sin(x[2]);
+        FP const cs = cos(x[2]);
+        FP const Dl = x[1] * x[1] - rs * x[1] + Q * Q;
+        FP const iDl = FP(1) / Dl;
+        FP const isn = FP(1) / sn;
+        FP const ir = FP(1) / x[1];
+        FP w1, w2, w3, w4, w5, w6, w7;
+        w1 = pown(p[3],2);
+        w2 = pown(ir,2);
+        w3 = -cs*w1*pown(isn,3)*w2;
+        w4 = pown(isn,2);
+        w1 = -w1*w4;
+        w5 = pown(p[1],2);
+        w6 = -Dl*w5;
+        w7 = pown(p[2],2);
+        w1 = -w7+w1+w6;
+        w1 = ir*w1;
+        w6 = FP(1.0/2.0)*rs;
+        w7 = -w5*w6;
+        w1 = w7+w1;
+        w1 = ir*w1;
+        w1 = w5+w1;
+        w1 = ir*w1;
+        w5 = iDl*pown(x[1],2);
+        w6 = -w6+x[1];
+        w6 = w6*w5;
+        w6 = -x[1]+w6;
+        w6 = iDl*w6*pown(p[0],2);
+        w1 = w1+w6;
+        w4 = -p[3]*w4*w2;
+        w6 = -p[2]*w2;
+        w2 = -Dl*p[1]*w2;
+        w5 = p[0]*w5;
+        kx[0] = (w5);
+        kx[1] = (w2);
+        kx[2] = (w6);
+        kx[3] = (w4);
+        kp[1] = (w1);
+        kp[2] = (w3);
+        kp[0] = FP(0);   // p_t and p_phi are conserved
+        kp[3] = FP(0);
+        return;
+    }
+    FP const a = hole.a;
+    FP const Q = hole.Q;
+    FP const rs = hole.rs;
+    FP const sn = sin(x[2]);
+    FP const cs = cos(x[2]);
+    FP const Sg = x[1] * x[1] + a * a * cs * cs;
+    FP const Dl = x[1] * x[1] - rs * x[1] + a * a + Q * Q;
+    FP const iSg = FP(1) / Sg;
+    FP const iDl = FP(1) / Dl;
+    FP const isn = FP(1) / sn;
+    FP w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16, w17, w18;
+    w1 = pown(a,4);
+    w2 = pown(p[0],2);
+    w3 = w1*w2;
+    w4 = a*p[0];
+    w5 = pown(w4,2);
+    w6 = pown(x[1],2);
+    w7 = -w6*w5;
+    w7 = -2*w3+w7;
+    w7 = w7*w6;
+    w8 = rs*x[1];
+    w9 = pown(Q,2);
+    w10 = -2*w8+2*w9;
+    w11 = p[0]*p[3];
+    w10 = pown(a,3)*w11*w10;
+    w12 = pown(p[3],2);
+    w13 = w5+w12;
+    w14 = -w13*w1;
+    w7 = w14+w7+w10;
+    w7 = iDl*w7;
+    w10 = pown(p[1],2);
+    w14 = w10*Dl;
+    w15 = pown(p[2],2);
+    w14 = w15+w14+w5;
+    w15 = pown(a,2);
+    w16 = w15*w14;
+    w17 = pown(cs,2);
+    w3 = -w17*w3;
+    w3 = w3+w7+w16;
+    w3 = sn*w3;
+    w7 = isn*w12*w15;
+    w3 = w7+w3;
+    w3 = iSg*cs*w3;
+    w7 = -pown(isn,3)*w12;
+    w16 = sn*w5;
+    w7 = w7+w16;
+    w7 = cs*w7;
+    w3 = w3+w7;
+    w3 = iSg*w3;
+    w7 = w6*w2;
+    w2 = -a*w2;
+    w2 = 2*w11+w2;
+    w2 = a*w2;
+    w2 = w2-FP(1.0/2.0)*w7;
+    w2 = w2*w6;
+    w11 = w13*w15;
+    w13 = w4*p[3];
+    w16 = w13*w9;
+    w13 = w13*rs;
+    w18 = -x[1]*w13;
+    w2 = w18+w16-FP(1.0/2.0)*w11+w2;
+    w2 = rs*w2;
+    w18 = w7+2*w5;
+    w18 = w18*w6;
+    w11 = w18+w11;
+    w11 = w11*x[1];
+    w18 = 2*x[1];
+    w16 = w18*w16;
+    w11 = w11-w16;
+    w2 = w2+w11;
+    w2 = iDl*w2;
+    w7 = -w5-w7;
+    w7 = w7*w18;
+    w2 = w2+w7-w13;
+    w2 = iDl*w2;
+    w7 = pown(isn,2);
+    w12 = -w7*w12;
+    w5 = w17*w5;
+    w5 = w5+w12-w14;
+    w5 = x[1]*w5;
+    w12 = w6*w13;
+    w11 = 2*w12+w11;
+    w11 = iDl*w11;
+    w5 = w11+w5;
+    w5 = iSg*w5;
+    w11 = x[1]-FP(1.0/2.0)*rs;
+    w10 = w10*w11;
+    w2 = w5+w2+w10;
+    w2 = iSg*w2;
+    w5 = w8-w9;
+    w4 = w4*w5;
+    w8 = p[3]*w15;
+    w4 = w8+w4;
+    w4 = iDl*w4;
+    w7 = -p[3]*w7;
+    w4 = w7+w4;
+    w4 = iSg*w4;
+    w7 = -iSg*p[2];
+    w8 = -iSg*p[1]*Dl;
+    w5 = w5*a*p[3];
+    w9 = 2*p[0];
+    w9 = w15*w9;
+    w10 = p[0]*w6;
+    w9 = w9+w10;
+    w6 = w9*w6;
+    w1 = p[0]*w1;
+    w1 = w1+w6+w5;
+    w1 = iDl*w1;
+    w5 = w17-1;
+    w5 = w15*p[0]*w5;
+    w1 = w1+w5;
+    w1 = iSg*w1;
+    kx[0] = (w1);
+    kx[1] = (w8);
+    kx[2] = (w7);
+    kx[3] = (w4);
+    kp[1] = (w2);
+    kp[2] = (w3);
+    kp[0] = FP(0);   // p_t and p_phi are conserved
+    kp[3] = FP(0);
+}
+
+// p_a = g_ab v^b: the covariant momentum of the camera ray, for the Hamiltonian integrators.
+// Kerr-Newman in Boyer-Lindquist coordinates, signature (+,-,-,-) as in tools/gen_christoffel.py.
+template <class FP>
+inline void lower_index(kerr_black_hole<FP> const& hole, FP const* const __restrict__ x, FP const* const __restrict__ v, FP* const __restrict__ p)
+{
+    FP const r = x[1];
+    FP const a = hole.a;
+    FP const sn = sin(x[2]);
+    FP const cs = cos(x[2]);
+    FP const s2 = sn * sn;
+    FP const Sg = r * r + a * a * cs * cs;
+    FP const Dl = r * r - hole.rs * r + a * a + hole.Q * hole.Q;
+    FP const M = hole.rs * r - hole.Q * hole.Q;
+    FP const gtt = (Dl - a * a * s2) / Sg;
+    FP const gtp = a * s2 * M / Sg;
+    FP const gpp = -s2 * ((r * r + a * a) * (r * r + a * a) - Dl * a * a * s2) / Sg;
+    p[0] = gtt * v[0] + gtp * v[3];
+    p[1] = -Sg / Dl * v[1];
+    p[2] = -Sg * v[2];
+    p[3] = gtp * v[0] + gpp * v[3];
 }
 
 // x^n for a small integer n (christoffel() uses n = -2..4).
@@ -245,8 +457,15 @@ inline FP pown(FP const x, int const n)
 //                                            taken and sets de to the next step's proposal
 //   static void fixed_step(hole, x, v, k, h) one step of exactly h, no step-size control; k must
 //                                            hold what it held when x, v were reached (the disk
-//                                            refinement redoes part of a step with it)
-// k[D] is scratch the integrator keeps from one step to the next.
+//                                            refinement redoes part of a step with it), and is
+//                                            updated with the step
+//   static void velocity(v, k, u)            u = dx/dlambda at the current state
+//   static void fold(x, v, k)                fold_pole() for the integrator's state
+//   static constexpr int K                   size of k
+// k[K] is scratch the integrator keeps from one step to the next.  For the christoffel() form the
+// state (x, v) is position and velocity, u = v and K = D (k = christoffel(x, v) for the
+// error-controlled ones); for the Hamiltonian form (RK_X_adaptive_ham) v holds the covariant
+// momentum p (init() lowers the camera velocity), k = (dx, dp) and K = 2D.
 // A type rather than a function pointer, so the kernel calls everything by name and nvc++
 // generates device code for it as usual.  Two kinds:
 //
@@ -285,8 +504,16 @@ inline void step_size(kerr_black_hole<FP> const& hole, FP const* const __restric
 #define RK_INTEGRATOR(f)                                                                              \
     struct f##_integrator                                                                             \
     {                                                                                                 \
+        static constexpr int K = D;                                                                   \
         template <class FP>                                                                           \
-        static inline void init(kerr_black_hole<FP> const&, FP const*, FP const*, FP*) {}             \
+        static inline void init(kerr_black_hole<FP> const&, FP const*, FP*, FP*) {}                   \
+        template <class FP>                                                                           \
+        static inline void velocity(FP const* v, FP const*, FP* u)                                    \
+        {                                                                                             \
+            for (int i = 0; i < D; ++i) u[i] = v[i];                                                  \
+        }                                                                                             \
+        template <class FP>                                                                           \
+        static inline void fold(FP* x, FP* v, FP* k) { fold_pole(x, v, k); }                          \
         template <class FP>                                                                           \
         static inline void fixed_step(kerr_black_hole<FP> const& hole, FP* const __restrict__ x,      \
                                       FP* const __restrict__ v, FP*, FP h)                            \
@@ -332,15 +559,15 @@ inline FP step_error(kerr_black_hole<FP> const& hole, FP const* const __restrict
     return e / hole.errormax;
 }
 
-// One accepted error-controlled step with the pair P (P::attempt is a generated RK_X_adaptive).
-// k holds christoffel(x, v) on entry and on exit.  Standard controller: the next de is
+// One accepted error-controlled step with the pair P (P::attempt is a generated RK_X_adaptive or
+// RK_X_adaptive_ham).  k (P::K values) holds the derivative at (x, v) on entry and on exit.  Standard controller: the next de is
 // 0.9 * err^(-1/(q+1)) times this one, at most 5x larger, at least 5x smaller, and at most de0.
 template <class FP, class P>
 inline FP adaptive_advance(kerr_black_hole<FP> const& hole, FP* const __restrict__ x, FP* const __restrict__ v, FP* const __restrict__ k, FP& de)
 {
     FP xn[D];
     FP vn[D];
-    FP kn[D];
+    FP kn[P::K];
     FP h = de;
     bool accepted = false;
     while (!accepted)   // ends: de -> 0 makes err -> 0
@@ -362,6 +589,9 @@ inline FP adaptive_advance(kerr_black_hole<FP> const& hole, FP* const __restrict
     {
         x[i] = xn[i];
         v[i] = vn[i];
+    }
+    for (int i = 0; i < P::K; ++i)
+    {
         k[i] = kn[i];
     }
     if (de > hole.de0)
@@ -375,6 +605,7 @@ inline FP adaptive_advance(kerr_black_hole<FP> const& hole, FP* const __restrict
     struct f##_integrator                                                                             \
     {                                                                                                 \
         static constexpr int error_order = q;                                                         \
+        static constexpr int K = D;                                                                   \
         template <class FP>                                                                           \
         static inline FP attempt(kerr_black_hole<FP> const& hole, FP const* x, FP const* v,           \
                                  FP const* kv0, FP de, FP* xn, FP* vn, FP* kvn)                       \
@@ -382,21 +613,29 @@ inline FP adaptive_advance(kerr_black_hole<FP> const& hole, FP* const __restrict
             return f(hole, x, v, kv0, de, xn, vn, kvn);                                               \
         }                                                                                             \
         template <class FP>                                                                           \
-        static inline void init(kerr_black_hole<FP> const& hole, FP const* x, FP const* v, FP* k)     \
+        static inline void init(kerr_black_hole<FP> const& hole, FP const* x, FP* v, FP* k)           \
         {                                                                                             \
             christoffel(hole, x, v, k);                                                               \
         }                                                                                             \
         template <class FP>                                                                           \
+        static inline void velocity(FP const* v, FP const*, FP* u)                                    \
+        {                                                                                             \
+            for (int i = 0; i < D; ++i) u[i] = v[i];                                                  \
+        }                                                                                             \
+        template <class FP>                                                                           \
+        static inline void fold(FP* x, FP* v, FP* k) { fold_pole(x, v, k); }                          \
+        template <class FP>                                                                           \
         static inline void fixed_step(kerr_black_hole<FP> const& hole, FP* const __restrict__ x,      \
                                       FP* const __restrict__ v, FP* const __restrict__ k, FP h)       \
         {                                                                                             \
-            FP xn[D], vn[D], kn[D];                                                                   \
+            FP xn[D], vn[D], kn[K];                                                                   \
             f(hole, x, v, k, h, xn, vn, kn);                                                          \
             for (int i = 0; i < D; ++i)                                                               \
             {                                                                                         \
                 x[i] = xn[i];                                                                         \
                 v[i] = vn[i];                                                                         \
             }                                                                                         \
+            for (int i = 0; i < K; ++i) k[i] = kn[i];                                                 \
         }                                                                                             \
         template <class FP>                                                                           \
         static inline FP advance(kerr_black_hole<FP> const& hole, FP* const __restrict__ x,           \
@@ -407,6 +646,60 @@ inline FP adaptive_advance(kerr_black_hole<FP> const& hole, FP* const __restrict
     };
 #define X(f, q) RK_ADAPTIVE_INTEGRATOR(f, q)
 RK_ADAPTIVE_METHODS(X)   // RK_BS3_adaptive_integrator, RK_CK5_adaptive_integrator, ...
+#undef X
+
+// The same pairs on the Hamiltonian form: v holds p, k = (dx/dlambda, dp/dlambda) from hamiltonian().
+#define RK_HAMILTONIAN_INTEGRATOR(f, q)                                                               \
+    struct f##_integrator                                                                             \
+    {                                                                                                 \
+        static constexpr int error_order = q;                                                         \
+        static constexpr int K = 2 * D;                                                               \
+        template <class FP>                                                                           \
+        static inline FP attempt(kerr_black_hole<FP> const& hole, FP const* x, FP const* p,           \
+                                 FP const* k0, FP de, FP* xn, FP* pn, FP* kn)                         \
+        {                                                                                             \
+            return f(hole, x, p, k0, de, xn, pn, kn);                                                 \
+        }                                                                                             \
+        template <class FP>                                                                           \
+        static inline void init(kerr_black_hole<FP> const& hole, FP const* x, FP* v, FP* k)           \
+        {                                                                                             \
+            FP p[D];                                                                                  \
+            lower_index(hole, x, v, p);                                                               \
+            for (int i = 0; i < D; ++i) v[i] = p[i];                                                  \
+            hamiltonian(hole, x, v, k, k + D);                                                        \
+        }                                                                                             \
+        template <class FP>                                                                           \
+        static inline void velocity(FP const*, FP const* k, FP* u)                                    \
+        {                                                                                             \
+            for (int i = 0; i < D; ++i) u[i] = k[i];                                                  \
+        }                                                                                             \
+        template <class FP>                                                                           \
+        static inline void fold(FP* x, FP* p, FP* k)                                                  \
+        {                                                                                             \
+            if (fold_pole(x, p, k)) k[D + 2] = -k[D + 2];   /* dp_theta/dlambda is odd in theta too */ \
+        }                                                                                             \
+        template <class FP>                                                                           \
+        static inline void fixed_step(kerr_black_hole<FP> const& hole, FP* const __restrict__ x,      \
+                                      FP* const __restrict__ p, FP* const __restrict__ k, FP h)       \
+        {                                                                                             \
+            FP xn[D], pn[D], kn[K];                                                                   \
+            f(hole, x, p, k, h, xn, pn, kn);                                                          \
+            for (int i = 0; i < D; ++i)                                                               \
+            {                                                                                         \
+                x[i] = xn[i];                                                                         \
+                p[i] = pn[i];                                                                         \
+            }                                                                                         \
+            for (int i = 0; i < K; ++i) k[i] = kn[i];                                                 \
+        }                                                                                             \
+        template <class FP>                                                                           \
+        static inline FP advance(kerr_black_hole<FP> const& hole, FP* const __restrict__ x,           \
+                                 FP* const __restrict__ p, FP* const __restrict__ k, FP& de)          \
+        {                                                                                             \
+            return adaptive_advance<FP, f##_integrator>(hole, x, p, k, de);                           \
+        }                                                                                             \
+    };
+#define X(f, q) RK_HAMILTONIAN_INTEGRATOR(f, q)
+RK_HAMILTONIAN_METHODS(X)   // RK_BS5_adaptive_ham_integrator, RK_CK5_adaptive_ham_integrator, ...
 #undef X
 
 // The integrator each precision uses unless a caller names one: error-controlled, so errormax is
@@ -424,6 +717,17 @@ template <> struct default_integrator<float> { using type = RK_CK5_adaptive_inte
 template <> struct default_integrator<double> { using type = RK_BS5_adaptive_integrator; };
 template <class FP>
 using default_integrator_t = typename default_integrator<FP>::type;
+
+// The same pairs on the Hamiltonian form (main --hamiltonian; errormax defaults in cli_parser.h:
+// 3e-6 float, 1e-11 double).  Measured 2026-12-06 against the christoffel() defaults: main at
+// 2560x1280, double, 7-10% faster with 2-100x smaller worst disk error (a = 0 and 0.024); float the
+// same time with ~7x smaller p99.9 disk error.  The zoom benchmark at a = 0: up to 1e3x equal
+// accuracy in 33% less time; at 1e6x worst agreement 0.9957 vs 0.9971 (3e-12 matches it, -25% time).
+template <class FP> struct default_hamiltonian_integrator;
+template <> struct default_hamiltonian_integrator<float> { using type = RK_CK5_adaptive_ham_integrator; };
+template <> struct default_hamiltonian_integrator<double> { using type = RK_BS5_adaptive_ham_integrator; };
+template <class FP>
+using default_hamiltonian_integrator_t = typename default_hamiltonian_integrator<FP>::type;
 
 // Most integration steps a ray may take before it is given up as an error pixel.
 //
@@ -616,10 +920,13 @@ inline FP refine_crossing(kerr_black_hole<FP> const& hole, FP const* const x0, F
     FP const fel_pi = FP(1.5707963267948966192313216916398);
     FP x[D] = {x0[0], x0[1], x0[2], x0[3]};
     FP v[D] = {v0[0], v0[1], v0[2], v0[3]};
-    FP k[D] = {k0[0], k0[1], k0[2], k0[3]};
+    FP k[RK::K];
+    for (int i = 0; i < RK::K; ++i) k[i] = k0[i];
     RK::fixed_step(hole, x, v, k, h_cross);
-    FP const dl = (fel_pi - x[2]) / v[2];   // affine length still to go to theta = pi/2
-    FP const r = x[1] + v[1] * dl;
+    FP u[D];
+    RK::velocity(v, k, u);
+    FP const dl = (fel_pi - x[2]) / u[2];   // affine length still to go to theta = pi/2
+    FP const r = x[1] + u[1] * dl;
     return (fabs(dl) < FP(0.1) * fabs(h) && isfinite(r)) ? r : r_interp;
 }
 
@@ -631,7 +938,7 @@ inline FP refine_crossing(kerr_black_hole<FP> const& hole, FP const* const x0, F
 // disk at theta = -pi/2 or 3pi/2 unseen, and whether it gets past the pole or turns before it
 // depends on where the steps land.
 template <class FP>
-inline void fold_pole(FP* const __restrict__ x, FP* const __restrict__ v, FP* const __restrict__ k)
+inline bool fold_pole(FP* const __restrict__ x, FP* const __restrict__ v, FP* const __restrict__ k)
 {
     FP const pi = FP(3.1415926535897932384626433832795);
     if (x[2] < 0 || x[2] > pi)
@@ -640,7 +947,9 @@ inline void fold_pole(FP* const __restrict__ x, FP* const __restrict__ v, FP* co
         x[3] += pi;
         v[2] = -v[2];
         k[2] = -k[2];
+        return true;
     }
+    return false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -675,7 +984,7 @@ inline ray_result<FP> trace_ray(kerr_black_hole<FP> const& hole, uint64_t const 
     FP v[D];
     initial_velocity(i, j, hole, SZELESregi, MAGASregi, ikezd, jkezd, iveg, v);
     FP de = hole.de0;
-    FP k[D] = {0, 0, 0, 0};   // integrator scratch, see "Integrators"
+    FP k[RK::K] = {};   // integrator scratch, see "Integrators"
     RK::init(hole, x, v, k);
 
     ray_result<FP> res = {RAY_TIMEOUT, 0, 0, 0};
@@ -683,12 +992,17 @@ inline ray_result<FP> trace_ray(kerr_black_hole<FP> const& hole, uint64_t const 
     {
         FP const x_le[D] = {x[0], x[1], x[2], x[3]};   // state before the step, for the disk test
         FP const v_le[D] = {v[0], v[1], v[2], v[3]};
-        FP const k_le[D] = {k[0], k[1], k[2], k[3]};
+        FP k_le[RK::K];
+        for (int i = 0; i < RK::K; ++i) k_le[i] = k[i];
+        FP u_le[D];
+        RK::velocity(v_le, k_le, u_le);
         FP const de_le = RK::advance(hole, x, v, k, de);
         ++res.steps;
 
+        FP u[D];   // dx/dlambda at both ends of the step
+        RK::velocity(v, k, u);
         FP s_hit, r_hit;
-        int const oldal = equator_crossing(x_le, v_le, x, v, de_le, s_hit, r_hit);
+        int const oldal = equator_crossing(x_le, u_le, x, u, de_le, s_hit, r_hit);
         if (oldal != 0)
         {
             r_hit = refine_crossing<FP, RK>(hole, x_le, v_le, k_le, s_hit * de_le, de_le, r_hit);
@@ -700,7 +1014,7 @@ inline ray_result<FP> trace_ray(kerr_black_hole<FP> const& hole, uint64_t const 
             res.b = x[3];
             return res;
         }
-        fold_pole(x, v, k);
+        RK::fold(x, v, k);
         if (x[1] < hole.sugar_be)
         {
             res.outcome = RAY_CAPTURED;

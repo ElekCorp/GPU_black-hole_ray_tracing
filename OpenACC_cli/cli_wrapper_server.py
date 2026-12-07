@@ -78,6 +78,9 @@ de0_def=0.01
 errormax_def=0   # 0: main's own default for the chosen precision (see cli_parser.h)
 # Slow mode: a tighter tolerance than main's default, per precision.
 errormax_slow = {"float": 1e-5, "double": 1e-10}
+# The Hamiltonian form's error norm is on p, not v: it needs a ~100-1000x tighter tolerance for the
+# same accuracy (its fast-mode defaults are in cli_parser.h, ERRORMAX_DEFAULT_HAM_*).
+errormax_slow_ham = {"float": 1e-6, "double": 3e-12}
 kepernyoSZELES_def = 9223372036854775808
 SZELES=640
 MAGAS=320
@@ -117,6 +120,8 @@ if "fast_spining" not in st.session_state:
     st.session_state.fast_spining=False
 if "Q" not in st.session_state:
     st.session_state.Q=0.0
+if "hamiltonian" not in st.session_state:
+    st.session_state.hamiltonian=False
 
 if st.session_state.prec_double == True:
     prec_str = "--double"
@@ -127,7 +132,13 @@ if st.session_state.fast == True:
     st.session_state.errormax=errormax_def
 else:
     st.session_state.de0=de0_def
-    st.session_state.errormax=errormax_slow["double" if st.session_state.prec_double else "float"]
+    slow = errormax_slow_ham if st.session_state.hamiltonian else errormax_slow
+    st.session_state.errormax=slow["double" if st.session_state.prec_double else "float"]
+method_str = "--hamiltonian" if st.session_state.hamiltonian else "--christoffel"
+if st.session_state.pop("dvf_pending", False):
+    # set by the "Double vs Float view" button: its view is chosen for the non-spinning hole.
+    # (Widget state can only be changed before the widget is drawn, so it is done here.)
+    st.session_state.fast_spining = False
 if st.session_state.fast_spining==False:
     st.session_state.a=0.0
 else:
@@ -146,7 +157,8 @@ render_params = {
         "errormax" : st.session_state.errormax,
         "rs" : st.session_state.rs,
         "a" : st.session_state.a,
-        "Q" : st.session_state.Q
+        "Q" : st.session_state.Q,
+        "method": "hamiltonian" if st.session_state.hamiltonian else "christoffel"
 }
 
 h = render_hash(render_params)
@@ -157,7 +169,7 @@ if cached_image and Path(cached_image).exists():
     IMAGE_PATH = cached_image
     st.info("📦 Cache hit – image loaded from disk")
 else:
-    run = subprocess.run([str(MAIN.absolute()), "--a", str(st.session_state.a),"--rs",str(st.session_state.rs), "--Q", str(st.session_state.Q), "--de0", str(st.session_state.de0), "--errormax", str(st.session_state.errormax),"--SZELES", str(SZELES), "--MAGAS", str(MAGAS), "--kepernyoSZELES", str(st.session_state.kepernyoSZELES), "--kepernyoMAGAS", str(st.session_state.kepernyoMAGAS), "--ikezd", str(st.session_state.ikezd), "--jkezd", str(st.session_state.jkezd), "--iveg", str(st.session_state.iveg), prec_str ],
+    run = subprocess.run([str(MAIN.absolute()), "--a", str(st.session_state.a),"--rs",str(st.session_state.rs), "--Q", str(st.session_state.Q), "--de0", str(st.session_state.de0), "--errormax", str(st.session_state.errormax),"--SZELES", str(SZELES), "--MAGAS", str(MAGAS), "--kepernyoSZELES", str(st.session_state.kepernyoSZELES), "--kepernyoMAGAS", str(st.session_state.kepernyoMAGAS), "--ikezd", str(st.session_state.ikezd), "--jkezd", str(st.session_state.jkezd), "--iveg", str(st.session_state.iveg), prec_str, method_str ],
                          capture_output=True, text=True)
     if run.returncode != 0:
         st.error(f"Rendering failed (exit code {run.returncode}):\n{run.stdout}{run.stderr}")
@@ -194,6 +206,10 @@ st.checkbox(
     "🌀 Critically spinning black hole",
     key="fast_spining"
 )
+st.checkbox(
+    "🧮 Hamiltonian integrator — integrates (x, p) instead of the Christoffel-symbol form (x, v)",
+    key="hamiltonian"
+)
 
 
 if st.button("🔄 Reset view"):
@@ -209,19 +225,25 @@ if st.button("🔄 Reset view"):
     st.success("View reset")
     st.rerun()
 
+# Double vs Float view: the outer edge of the disk on the left, zoomed 2^16 = 65536x.  There a float
+# render draws the edge as a staircase and misses the thin bright rim along it, while double
+# matches an errormax 1e-12 reference on every pixel (2.3% of float pixels land on the wrong side;
+# measured 2026-12-06, a = 0, Q = 0, rs = 0.05, at both precisions' default tolerances).
+# Found with a zoom search along several edges (shadow rings, disk edges); the earlier view sat on
+# the pole.  The width is a power of two and the corner on a quarter-width grid, so clicking to
+# zoom further keeps working.
+DVF_VIEW = {"ikezd": 599330594161164288, "jkezd": 2492056298493837312, "width": 2**47}
+
 if st.button("🧮 Double vs Float view"):
-    kepernyoSZELES = kepernyoSZELES_def
-    kepernyoMAGAS  = kepernyoSZELES_def//2
-    SZELES = 640
-    MAGAS  = 320
-    #ikezd=7077904384, jkezd=3538411520, iveg=7077937152
-    st.session_state.iveg=7077937152
-    st.session_state.ikezd=7077904384
-    st.session_state.jkezd=3538411520
-   # subprocess.run(["./main", "--SZELES", str(SZELES), "--MAGAS", str(MAGAS), "--kepernyoSZELES", str(st.session_state.kepernyoSZELES), "--kepernyoMAGAS", str(st.session_state.kepernyoMAGAS), "--ikezd", str(st.session_state.ikezd), "--jkezd", str(st.session_state.jkezd), "--iveg", str(st.session_state.iveg), prec_str ])
-    #subprocess.run(["python", "cli_imagemaker.py"])
-    #st.session_state.image_version += 1
-    st.success("View reset")
+    st.session_state.kepernyoSZELES = kepernyoSZELES_def
+    st.session_state.kepernyoMAGAS  = kepernyoSZELES_def//2
+    st.session_state.ikezd = DVF_VIEW["ikezd"]
+    st.session_state.jkezd = DVF_VIEW["jkezd"]
+    st.session_state.iveg = DVF_VIEW["ikezd"] + DVF_VIEW["width"]
+    st.session_state.subkepernyoSZELES = DVF_VIEW["width"]
+    st.session_state.dvf_pending = True
+    st.session_state.image_version += 1
+    st.success("Double vs Float view: toggle 🔬 double precision to compare")
     st.rerun()
 
 if value:

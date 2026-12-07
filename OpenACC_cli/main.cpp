@@ -20,9 +20,11 @@ static void render(Params const& p)
     std::vector<FP> szin(p.SZELES * p.MAGAS);
 
     auto const begin = std::chrono::steady_clock::now();
-    ray_step_T<FP>(szin.data(), p.SZELES, p.MAGAS, x, Omega, FP(p.a), FP(p.Q), FP(p.rs), FP(p.errormax), FP(p.de0),
-                   FP(p.kepernyo_high), FP(p.kepernyo_tav), FP(p.sugar_ki), FP(p.gyuru_sugar_kicsi),
-                   FP(p.gyuru_sugar_nagy), p.kepernyoSZELES, p.kepernyoMAGAS, p.ikezd, p.jkezd, p.iveg);
+    auto const kernel = p.hamiltonian ? &ray_step_T<FP, default_hamiltonian_integrator_t<FP>>
+                                      : &ray_step_T<FP, default_integrator_t<FP>>;
+    kernel(szin.data(), p.SZELES, p.MAGAS, x, Omega, FP(p.a), FP(p.Q), FP(p.rs), FP(p.errormax), FP(p.de0),
+           FP(p.kepernyo_high), FP(p.kepernyo_tav), FP(p.sugar_ki), FP(p.gyuru_sugar_kicsi),
+           FP(p.gyuru_sugar_nagy), p.kepernyoSZELES, p.kepernyoMAGAS, p.ikezd, p.jkezd, p.iveg);
     auto const end = std::chrono::steady_clock::now();
     std::cout << "Time difference = " << std::chrono::duration_cast<std::chrono::microseconds>(end - begin).count() / 1000000.0 << "[s]" << std::endl;
 

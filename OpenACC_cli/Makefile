@@ -64,7 +64,7 @@ BENCH_KERNEL_OBJS := $(foreach k,$(shell seq 0 $$(($(BENCH_SHARDS)-1))),tests/be
 BENCH_HEADERS := $(HEADERS) tests/bench_common.h
 
 # Build the shards in parallel even when make is run without -j.
-ifneq ($(filter bench_integrators bench_zoom bench_christoffel,$(MAKECMDGOALS)),)
+ifneq ($(filter bench_integrators bench_zoom bench_christoffel bench_hamiltonian,$(MAKECMDGOALS)),)
 MAKEFLAGS += -j$(shell nproc)
 endif
 
@@ -88,9 +88,13 @@ bench_zoom: tests/bench_zoom.o $(BENCH_KERNEL_OBJS) cli_parser.o
 bench_christoffel: tests/bench_christoffel.cpp tests/christoffel_variants.h $(HEADERS)
 	$(CXX) $(BENCH_CFLAGS) -o $@ tests/bench_christoffel.cpp -lm
 
+# The same for hamiltonian() variants (gen_christoffel.py --hamiltonian -> tests/hamiltonian_variants.h).
+bench_hamiltonian: tests/bench_christoffel.cpp tests/hamiltonian_variants.h $(HEADERS)
+	$(CXX) $(BENCH_CFLAGS) -DVARIANTS_H='"hamiltonian_variants.h"' -o $@ tests/bench_christoffel.cpp -lm
+
 # Cleanup
 clean:
-	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET) bench_integrators bench_zoom bench_christoffel tests/*.o
+	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET) bench_integrators bench_zoom bench_christoffel bench_hamiltonian tests/*.o
 	$(RM) -r lib
 
 # Example NVIDIA flags:

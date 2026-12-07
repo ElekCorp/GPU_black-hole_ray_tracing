@@ -11,6 +11,10 @@
 // errormax is the allowed local error of one integration step (relative, see step_error()).
 constexpr double ERRORMAX_DEFAULT_F32 = 3e-5;
 constexpr double ERRORMAX_DEFAULT_F64 = 3e-9;
+// The same for --hamiltonian (default_hamiltonian_integrator in cuda_ray.h).  Its error norm is on
+// (x, p) instead of (x, v), and it needs a ~100-1000x smaller errormax for the same image accuracy.
+constexpr double ERRORMAX_DEFAULT_HAM_F32 = 3e-6;
+constexpr double ERRORMAX_DEFAULT_HAM_F64 = 1e-11;
 
 enum class Precession
 {
@@ -20,6 +24,7 @@ enum class Precession
 
 struct Params {
     Precession prec = Precession::Float;
+    bool hamiltonian = false;   // --hamiltonian: integrate (x, p) with hamiltonian() instead of (x, v)
     uint64_t kepernyoSZELES = 10240;
     uint64_t kepernyoMAGAS  = 5120;
     uint64_t SZELES = 640;
