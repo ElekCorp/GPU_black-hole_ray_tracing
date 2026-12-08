@@ -27,6 +27,8 @@
 //   --methods A,B,..|all   --errormax e1,e2,..   --prec f32,f64   --frames N   --max-zoom Z
 //   --width W (height W/2)   --cx C   --edge-index K   --ref M   --ref-errormax E
 //   --reps N   --csv FILE   --ref-cache DIR (reuse reference frames between runs)
+//   --tile WxH (each warp traces a W x H block of pixels; default the production TILE_W x TILE_H,
+//              0x0 the old row-by-row mapping; see bench_tile_w)
 //   --max-steps N (step limit for the tested traces instead of step_budget(); to measure step needs)
 //   --dump DIR (write every tested frame to DIR/f<prec>_<method>_<errormax>_<frame>.bin, the
 //              reference frames to DIR/ref_<frame>.bin, both per pixel (column-major) four doubles
@@ -247,6 +249,14 @@ int main(int argc, char* argv[])
         else if (!std::strcmp(a, "--ref-cache")) o.ref_cache = v;
         else if (!std::strcmp(a, "--max-steps")) o.max_steps = std::atoll(v);
         else if (!std::strcmp(a, "--dump")) o.dump = v;
+        else if (!std::strcmp(a, "--tile"))
+        {
+            if (std::sscanf(v, "%lux%lu", &bench_tile_w, &bench_tile_h) != 2)
+            {
+                std::fprintf(stderr, "--tile wants WxH, e.g. 4x8 (0x0: rows)\n");
+                std::exit(1);
+            }
+        }
         else used = false;
         if (used) ++i;
     }

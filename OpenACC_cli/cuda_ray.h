@@ -1036,6 +1036,35 @@ inline ray_result<FP> trace_ray(kerr_black_hole<FP> const& hole, uint64_t const 
     return res;   // RAY_TIMEOUT
 }
 
+// Pixel-to-thread mapping.  nvc++ gives consecutive iterations of the kernel loop to consecutive
+// threads of a warp.  A warp runs until its slowest ray is done, so it should trace rays that need
+// similar numbers of steps: neighbouring ones.  Each warp therefore traces a TILE_W x TILE_H
+// block of pixels rather than 32 pixels of one row.  Near the shadow edge, where step counts vary
+// most, a row of 32 often crosses the edge while a compact block less often does: on the zoom
+// benchmark (tests/bench_zoom.cpp, 1x to 1e6x onto the shadow edge, RTX 4070 SUPER) 4x8 tiles
+// were 1.20x faster in fp32 and 1.11x in fp64 than rows (8x4: 1.16x / 1.10x), 1.03-1.07x on an
+// unzoomed frame, with identical images.
+constexpr uint64_t TILE_W = 4;
+constexpr uint64_t TILE_H = 8;
+
+// Number of loop iterations covering a SZELES x MAGAS frame with tw x th tiles (the frame rounded
+// up to whole tiles; tile_pixel() returns false for the padding).
+inline uint64_t tile_count(uint64_t const SZELES, uint64_t const MAGAS, uint64_t const tw, uint64_t const th)
+{
+    return ((SZELES + tw - 1) / tw) * ((MAGAS + th - 1) / th) * tw * th;
+}
+
+// Pixel (i, j) of loop iteration k: tiles row by row, pixels inside a tile row by row.
+inline bool tile_pixel(uint64_t const k, uint64_t const SZELES, uint64_t const MAGAS, uint64_t const tw, uint64_t const th, uint64_t& i, uint64_t& j)
+{
+    uint64_t const lane = k % (tw * th);
+    uint64_t const tile = k / (tw * th);
+    uint64_t const tx = (SZELES + tw - 1) / tw;
+    i = (tile % tx) * tw + lane % tw;
+    j = (tile / tx) * th + lane / tw;
+    return i < SZELES && j < MAGAS;
+}
+
 // The kernel: one ray per pixel.  szin[i * MAGAS + j] (column-major) gets the disk radius at the
 // hit for disk pixels, 0 for rays that fall in or escape, and -1 for nan / inf / out of steps.
 // Zoom arguments: see initial_velocity().
@@ -1044,24 +1073,27 @@ inline void ray_step_T(FP* const szin, uint64_t const SZELES, uint64_t const MAG
 {
     kerr_black_hole<FP> const hole(SZELES, MAGAS, xd, Omega, a, Q, rs, errormax, de0, kepernyo_high, kepernyo_tav, sugar_ki, gyuru_sugar_kicsi, gyuru_sugar_nagy);
     int64_t const max_steps = step_budget(errormax, de0, sugar_ki);
+    uint64_t const n = tile_count(SZELES, MAGAS, TILE_W, TILE_H);
 
-#pragma acc parallel loop collapse(2) copyout(szin[0:SZELES*MAGAS])
-    for (uint64_t j = 0; j < MAGAS; j++)
+#pragma acc parallel loop copyout(szin[0:SZELES*MAGAS])
+    for (uint64_t k = 0; k < n; k++)
     {
-        for (uint64_t i = 0; i < SZELES; i++)
+        uint64_t i, j;
+        if (!tile_pixel(k, SZELES, MAGAS, TILE_W, TILE_H, i, j))
         {
-            ray_result<FP> const r = trace_ray<FP, RK>(hole, i, j, SZELESregi, MAGASregi, ikezd, jkezd, iveg, max_steps);
-            FP value = 0;   // captured / escaped
-            if (r.outcome == RAY_DISK_A || r.outcome == RAY_DISK_B)
-            {
-                value = r.a;
-            }
-            else if (r.outcome < 0)
-            {
-                value = -1;
-            }
-            szin[i * MAGAS + j] = value;
+            continue;
         }
+        ray_result<FP> const r = trace_ray<FP, RK>(hole, i, j, SZELESregi, MAGASregi, ikezd, jkezd, iveg, max_steps);
+        FP value = 0;   // captured / escaped
+        if (r.outcome == RAY_DISK_A || r.outcome == RAY_DISK_B)
+        {
+            value = r.a;
+        }
+        else if (r.outcome < 0)
+        {
+            value = -1;
+        }
+        szin[i * MAGAS + j] = value;
     }
 }
 
